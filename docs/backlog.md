@@ -10,7 +10,7 @@
 
 ## Épic 2 — Séries (MVP)
 
-- **US 2.1** : En tant qu'administrateur, je veux créer une série (nom, date du week-end, nombre d'années couvertes) afin de lancer une nouvelle édition.
+- **US 2.1** : En tant qu'administrateur, je veux créer une série (nom, années couvertes, que je peux ajouter ou supprimer avant le tirage) et saisir les dates de début et de fin de chaque week-end, y compris après le tirage, afin de lancer une nouvelle édition.
 - **US 2.2** : En tant qu'administrateur, je veux gérer plusieurs séries en parallèle afin de faire coexister plusieurs éditions.
 - **US 2.3** : En tant qu'administrateur, je veux suivre le statut d'une série (préparation / en cours / terminée) afin de savoir où elle en est.
 

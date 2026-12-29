@@ -1,0 +1,243 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PGlite, type Transaction } from "@electric-sql/pglite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+// Runs the real migrations on an embedded PostgreSQL. This stub reproduces what
+// Supabase provides, including its permissive default privileges on new tables.
+const SUPABASE_STUB = `
+  create role anon;
+  create role authenticated;
+  create schema auth;
+  create table auth.users (
+    id uuid primary key,
+    email text,
+    raw_user_meta_data jsonb
+  );
+  create function auth.uid() returns uuid language sql stable as
+    $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  grant usage on schema auth, public to anon, authenticated;
+  alter default privileges in schema public grant all on tables to anon, authenticated;
+`;
+
+const ADMIN = "00000000-0000-0000-0000-000000000001";
+const ALICE = "00000000-0000-0000-0000-000000000002";
+const BOB = "00000000-0000-0000-0000-000000000003";
+const SERIES_A = "00000000-0000-0000-0000-00000000000a";
+const SERIES_B = "00000000-0000-0000-0000-00000000000b";
+
+const DENIED = /permission denied/;
+const RLS = /row-level security/;
+
+let db: PGlite;
+
+class Rollback extends Error {}
+
+/** Runs `work` as a given user (null = signed out), then undoes its changes. */
+async function as(userId: string | null, work: (tx: Transaction) => Promise<void>) {
+  await db
+    .transaction(async (tx) => {
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ""]);
+      await tx.exec(`set local role ${userId ? "authenticated" : "anon"}`);
+      await work(tx);
+      throw new Rollback();
+    })
+    .catch((error) => {
+      if (!(error instanceof Rollback)) throw error;
+    });
+}
+
+/** Runs one statement as a user and returns its rows. */
+async function rowsAs(userId: string | null, sql: string) {
+  let rows: unknown[] = [];
+  await as(userId, async (tx) => {
+    rows = (await tx.query(sql)).rows;
+  });
+  return rows;
+}
+
+beforeAll(async () => {
+  db = await PGlite.create();
+  await db.exec(SUPABASE_STUB);
+
+  const dir = join(process.cwd(), "supabase/migrations");
+  for (const file of readdirSync(dir).sort()) {
+    await db.exec(readFileSync(join(dir, file), "utf8"));
+  }
+
+  await db.exec(`
+    insert into auth.users (id, email, raw_user_meta_data) values
+      ('${ADMIN}', 'admin@example.com', '{"first_name": "Admin"}'),
+      ('${ALICE}', 'alice@example.com', '{"first_name": "  Alice "}'),
+      ('${BOB}', 'bob@example.com', null);
+    update public.profiles set is_admin = true where id = '${ADMIN}';
+    insert into public.series (id, name, status) values
+      ('${SERIES_A}', 'Series A', 'preparation'),
+      ('${SERIES_B}', 'Series B', 'in_progress');
+    insert into public.series_weekends (series_id, year) values
+      ('${SERIES_A}', 2027), ('${SERIES_A}', 2028), ('${SERIES_B}', 2027);
+    insert into public.series_participants (series_id, profile_id) values
+      ('${SERIES_A}', '${ALICE}'), ('${SERIES_B}', '${BOB}');
+  `);
+}, 30_000);
+
+afterAll(() => db?.close());
+
+describe("signed-out visitors", () => {
+  it.each(["profiles", "series", "series_weekends", "series_participants"])(
+    "cannot read %s",
+    async (table) => {
+      await expect(rowsAs(null, `select * from public.${table}`)).rejects.toThrow(DENIED);
+    },
+  );
+});
+
+describe("profiles", () => {
+  it("are created on sign-up, with a trimmed or missing first name", async () => {
+    const { rows } = await db.query(
+      "select email, first_name, is_admin from public.profiles where id <> $1 order by email",
+      [ADMIN],
+    );
+    expect(rows).toEqual([
+      { email: "alice@example.com", first_name: "Alice", is_admin: false },
+      { email: "bob@example.com", first_name: null, is_admin: false },
+    ]);
+  });
+
+  it("follow email changes", async () => {
+    await db.transaction(async (tx) => {
+      await tx.query("update auth.users set email = 'new@example.com' where id = $1", [BOB]);
+      const { rows } = await tx.query("select email from public.profiles where id = $1", [BOB]);
+      expect(rows).toEqual([{ email: "new@example.com" }]);
+      await tx.rollback();
+    });
+  });
+
+  it("are visible to their owner only, and all of them to the admin", async () => {
+    expect(await rowsAs(ALICE, "select id from public.profiles")).toEqual([{ id: ALICE }]);
+    expect(await rowsAs(ADMIN, "select id from public.profiles")).toHaveLength(3);
+  });
+
+  it("let users change their own first name only", async () => {
+    const update = "update public.profiles set first_name = 'Zoe' returning id";
+    expect(await rowsAs(ALICE, update)).toEqual([{ id: ALICE }]);
+    expect(await rowsAs(ADMIN, update)).toEqual([{ id: ADMIN }]);
+  });
+
+  it("reject a blank first name", async () => {
+    await expect(rowsAs(ALICE, "update public.profiles set first_name = ' '")).rejects.toThrow(
+      /check constraint/,
+    );
+  });
+
+  it.each(["is_admin = true", "email = 'x@example.com'"])(
+    "do not let users set %s",
+    async (assignment) => {
+      await expect(rowsAs(ALICE, `update public.profiles set ${assignment}`)).rejects.toThrow(
+        DENIED,
+      );
+    },
+  );
+
+  it("allow a single admin", async () => {
+    await expect(
+      db.query("update public.profiles set is_admin = true where id = $1", [ALICE]),
+    ).rejects.toThrow(/profiles_single_admin/);
+  });
+});
+
+describe("series", () => {
+  it("are visible to their participants only, and all of them to the admin", async () => {
+    expect(await rowsAs(ALICE, "select id from public.series")).toEqual([{ id: SERIES_A }]);
+    expect(await rowsAs(BOB, "select id from public.series")).toEqual([{ id: SERIES_B }]);
+    expect(await rowsAs(ADMIN, "select id from public.series")).toHaveLength(2);
+  });
+
+  it("are created by the admin, in preparation", async () => {
+    const insert = "insert into public.series (name) values ('New') returning status";
+    expect(await rowsAs(ADMIN, insert)).toEqual([{ status: "preparation" }]);
+    await expect(rowsAs(ALICE, insert)).rejects.toThrow(RLS);
+  });
+
+  it("are updated by the admin only", async () => {
+    const update = "update public.series set status = 'finished' returning id";
+    expect(await rowsAs(ADMIN, update)).toHaveLength(2);
+    expect(await rowsAs(ALICE, update)).toEqual([]);
+  });
+
+  it("cannot be deleted, even by the admin", async () => {
+    await expect(rowsAs(ADMIN, "delete from public.series")).rejects.toThrow(DENIED);
+  });
+});
+
+describe("series weekends", () => {
+  const addYear = (seriesId: string, year: number) =>
+    `insert into public.series_weekends (series_id, year) values ('${seriesId}', ${year}) returning year`;
+  const removeYears = (seriesId: string) =>
+    `delete from public.series_weekends where series_id = '${seriesId}' returning year`;
+  const setDates = (seriesId: string, startsOn: string, endsOn: string) =>
+    `update public.series_weekends set starts_on = ${startsOn}, ends_on = ${endsOn}
+     where series_id = '${seriesId}' and year = 2027 returning year`;
+
+  it("are visible to participants of the series only", async () => {
+    const select = "select series_id, year from public.series_weekends order by year";
+    expect(await rowsAs(ALICE, select)).toEqual([
+      { series_id: SERIES_A, year: 2027 },
+      { series_id: SERIES_A, year: 2028 },
+    ]);
+    expect(await rowsAs(BOB, select)).toEqual([{ series_id: SERIES_B, year: 2027 }]);
+  });
+
+  it("are added and removed by the admin during preparation", async () => {
+    expect(await rowsAs(ADMIN, addYear(SERIES_A, 2029))).toEqual([{ year: 2029 }]);
+    expect(await rowsAs(ADMIN, removeYears(SERIES_A))).toHaveLength(2);
+  });
+
+  it("cannot be added or removed after preparation", async () => {
+    await expect(rowsAs(ADMIN, addYear(SERIES_B, 2029))).rejects.toThrow(RLS);
+    expect(await rowsAs(ADMIN, removeYears(SERIES_B))).toEqual([]);
+  });
+
+  it("cannot be changed by participants", async () => {
+    await expect(rowsAs(ALICE, addYear(SERIES_A, 2029))).rejects.toThrow(RLS);
+    expect(await rowsAs(ALICE, removeYears(SERIES_A))).toEqual([]);
+    expect(await rowsAs(ALICE, setDates(SERIES_A, "'2027-06-04'", "'2027-06-06'"))).toEqual([]);
+  });
+
+  it("accept dates from the admin at any time, including after preparation", async () => {
+    for (const seriesId of [SERIES_A, SERIES_B]) {
+      expect(await rowsAs(ADMIN, setDates(seriesId, "'2027-06-04'", "'2027-06-06'"))).toEqual([
+        { year: 2027 },
+      ]);
+    }
+  });
+
+  it("are unique per year", async () => {
+    await expect(rowsAs(ADMIN, addYear(SERIES_A, 2027))).rejects.toThrow(/duplicate key/);
+  });
+
+  it.each([
+    ["only one date", "'2027-06-04'", "null", /dates_together/],
+    ["an end before the start", "'2027-06-06'", "'2027-06-04'", /dates_ordered/],
+    ["a start in another year", "'2028-06-04'", "'2028-06-06'", /starts_in_year/],
+  ])("reject %s", async (_label, startsOn, endsOn, constraint) => {
+    await expect(rowsAs(ADMIN, setDates(SERIES_A, startsOn, endsOn))).rejects.toThrow(constraint);
+  });
+});
+
+describe("series participants", () => {
+  it("see their own participation only, and the admin sees all", async () => {
+    const select = "select profile_id from public.series_participants";
+    expect(await rowsAs(ALICE, select)).toEqual([{ profile_id: ALICE }]);
+    expect(await rowsAs(ADMIN, select)).toHaveLength(2);
+  });
+
+  it.each([ALICE, ADMIN])("cannot be added directly by %s", async (userId) => {
+    await expect(
+      rowsAs(
+        userId,
+        `insert into public.series_participants (series_id, profile_id) values ('${SERIES_B}', '${ALICE}')`,
+      ),
+    ).rejects.toThrow(DENIED);
+  });
+});
