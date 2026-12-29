@@ -11,6 +11,15 @@ L'administrateur (créateur du concept) ne doit **JAMAIS** pouvoir consulter les
 - Interdiction de créer des vues admin "de contrôle" ou des pages de débogage listant les équipes, même protégées par un drapeau de configuration.
 - L'admin ne voit que des compteurs agrégés (ex. "12/12 participants assignés, 3 équipes formées").
 
+## ⚠️ DÉPÔT PUBLIC — AUCUNE INFORMATION SENSIBLE
+
+Le dépôt GitHub (`vano00/Secret`) est **public**. Tout ce qui est commité est lisible par n'importe qui, y compris dans l'historique.
+
+- Ne jamais commiter de clé (API, SSH, `service_role` Supabase, Resend…), mot de passe, jeton, chaîne de connexion ou fichier `.env*` contenant de vraies valeurs.
+- Ne jamais commiter de données personnelles ou réelles : prénoms et emails des participants, liens d'invitation, affectations, justificatifs, exports de base. Utiliser des données fictives dans les tests, les seeds et la documentation.
+- Avant chaque commit, relire le diff complet pour vérifier l'absence de ces informations. En cas de doute, ne pas commiter et demander.
+- Si un secret a été poussé, le considérer comme compromis : prévenir immédiatement le développeur et le révoquer. Le supprimer dans un nouveau commit ne suffit pas.
+
 ## 1. Le produit en une phrase
 
 Application web pour organiser des week-ends surprises entre 12 amis : chaque année, une équipe de 3-4 organisateurs (tirée au sort, inconnue des autres) prépare un week-end que les participants découvrent au fur et à mesure. L'admin lance le tirage mais ne doit pas connaître le résultat.
