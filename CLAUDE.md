@@ -68,7 +68,7 @@ Le backlog détaillé (user stories) se trouve dans `docs/backlog.md` ; les déc
 | Couche | Choix | Rôle |
 |---|---|---|
 | Framework | **Next.js (App Router) full-stack, TypeScript** | Frontend + API routes dans un seul projet |
-| Style | **Tailwind CSS** | Styling sans feuille de style dédiée |
+| Style | **CSS simple + variables CSS** | Styles globaux partagés, sans framework (voir section 11) |
 | Base de données | **PostgreSQL via Supabase** | Données + Row Level Security (RLS) |
 | Auth | **Supabase Auth** | Inscription, connexion, sessions (US 1.1) |
 | Storage | **Supabase Storage** | Justificatifs photo, albums (US 5.1, 8.1) |
@@ -117,3 +117,18 @@ Une fois la décision prise, l'écrire ici avec sa justification, et la considé
 - Contourner ou désactiver les politiques RLS, même temporairement pour déboguer.
 - Installer des dépendances sans le valider au préalable si la commande le demande.
 - Supprimer ou écraser des données de séries existantes sans demande explicite.
+
+## 11. Design — consignes
+
+- Pas de design system complet ni de bibliothèque de composants externe.
+- Utiliser du CSS simple avec des variables CSS (custom properties) définies dans un fichier unique (ex. `styles/variables.css`).
+- **Mobile-first** : l'app sera principalement consultée sur téléphone pendant l'événement.
+- Charte visuelle minimale, définie une seule fois dans les variables CSS :
+  - Couleur principale : `#2E7D32` (vert)
+  - Couleur d'accent : `#F9A825` (jaune ambre)
+  - Fond : `#FAFAFA`, texte : `#212121`
+  - Police : `system-ui, sans-serif`
+  - Rayon de bordure : 8px, ombres discrètes
+- Réutiliser les mêmes classes et les mêmes styles entre tous les écrans : pas de styles dupliqués en inline ni redéfinis par page.
+- Composants visuels communs (bouton, carte, champ de formulaire, badge) : définis une fois en CSS global, réutilisés partout.
+- Rester léger : aucune dépendance ajoutée uniquement pour le style (pas de UI kit, pas de framework CSS lourd).

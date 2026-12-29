@@ -1,0 +1,12 @@
+/* Single source of truth for the visual identity. */
+:root {
+  --color-primary: #2e7d32;
+  --color-accent: #f9a825;
+  --color-background: #fafafa;
+  --color-text: #212121;
+
+  --font-family: system-ui, sans-serif;
+
+  --radius: 8px;
+  --shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
