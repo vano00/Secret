@@ -4,6 +4,9 @@
   --color-accent: #f9a825;
   --color-background: #fafafa;
   --color-text: #212121;
+  --color-surface: #ffffff;
+  --color-border: #757575;
+  --color-error: #b3261e;
 
   --font-family: system-ui, sans-serif;
 

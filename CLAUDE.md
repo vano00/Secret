@@ -80,7 +80,7 @@ Le backlog détaillé (user stories) se trouve dans `docs/backlog.md` ; les déc
 - **Row Level Security obligatoire** : les règles "un participant ne voit que son équipe" doivent être appliquées au niveau RLS Supabase en plus des contrôles applicatifs (défense en profondeur pour la règle d'or).
 - **Deux projets Supabase gratuits, jamais de branches Supabase (payantes)** :
   - `secret-dev` (créé) : développement local et prévisualisations Vercel, données fictives uniquement.
-  - `secret-prod` (à créer avant la première mise en production réelle) : production (`main`), données réelles.
+  - `secret-prod` (créé, migrations pas encore appliquées) : production (`main`), données réelles.
   - Ne jamais utiliser les clés ou l'URL de `secret-prod` en local ou en prévisualisation. Appliquer chaque migration d'abord sur `secret-dev`, puis sur `secret-prod` une fois l'US validée.
 - **Pas de WebSocket** : polling simple (10 s) pour la messagerie et les notifications. 12 utilisateurs max.
 - Temps : stocker en UTC, afficher en Europe/Zurich.
