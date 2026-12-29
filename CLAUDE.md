@@ -49,6 +49,7 @@ Le backlog détaillé (user stories) se trouve dans `docs/backlog.md` ; les déc
 - **Une user story à la fois** : implémenter uniquement l'US demandée, jamais un lot. Ne pas "anticiper" les US suivantes ni créer des structures non requises (YAGNI strict).
 - **Mode plan obligatoire** pour toute US de l'Épic 3 (tirage) et 7 (imprévus) : proposer l'approche et attendre la validation avant d'écrire du code.
 - **Commits petits et atomiques** : un commit par US, message au format `US X.Y : description`. Les choix de sécurité de l'Épic 3 doivent être expliqués dans le message de commit.
+- **Une branche courte par US** : créée depuis `main` et nommée `us-X.Y-description` (ex. `us-1.1-inscription`). La pousser pour tester sur la prévisualisation Vercel, puis la fusionner dans `main` une fois les tests passés, et la supprimer. Pas de branche `develop` permanente. Tout push sur `main` est déployé automatiquement en production.
 - **Pas de refactoring non demandé** : ne pas réorganiser le code existant sans y avoir été invité.
 - En cas d'ambiguïté dans une US : poser **une** question claire plutôt que de deviner.
 
@@ -77,6 +78,10 @@ Le backlog détaillé (user stories) se trouve dans `docs/backlog.md` ; les déc
 
 - **TypeScript de bout en bout** : un seul langage, types partagés entre front et back.
 - **Row Level Security obligatoire** : les règles "un participant ne voit que son équipe" doivent être appliquées au niveau RLS Supabase en plus des contrôles applicatifs (défense en profondeur pour la règle d'or).
+- **Deux projets Supabase gratuits, jamais de branches Supabase (payantes)** :
+  - `secret-dev` (créé) : développement local et prévisualisations Vercel, données fictives uniquement.
+  - `secret-prod` (à créer avant la première mise en production réelle) : production (`main`), données réelles.
+  - Ne jamais utiliser les clés ou l'URL de `secret-prod` en local ou en prévisualisation. Appliquer chaque migration d'abord sur `secret-dev`, puis sur `secret-prod` une fois l'US validée.
 - **Pas de WebSocket** : polling simple (10 s) pour la messagerie et les notifications. 12 utilisateurs max.
 - Temps : stocker en UTC, afficher en Europe/Zurich.
 
