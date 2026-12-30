@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { isTemporaryAuthError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export type LinkRequestState = {
@@ -10,7 +11,10 @@ export type LinkRequestState = {
   message?: string;
 };
 
-export type ConfirmState = { message?: string };
+export type ConfirmState = {
+  status: "idle" | "invalid" | "retry";
+  message?: string;
+};
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RATE_LIMIT_CODES = ["over_email_send_rate_limit", "over_request_rate_limit"];
@@ -28,7 +32,15 @@ export async function requestSignInLink(
     return { status: "error", email, message: "Saisissez une adresse email valide." };
   }
 
+  const sendFailed = "L'email n'a pas pu être envoyé. Réessayez plus tard.";
+
+  // Without it the link would be broken, so send nothing.
   const origin = (await headers()).get("origin");
+  if (!origin) {
+    console.error("Sign-in link request failed: missing Origin header");
+    return { status: "error", email, message: sendFailed };
+  }
+
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithOtp({
     email,
@@ -44,7 +56,7 @@ export async function requestSignInLink(
       email,
       message: RATE_LIMIT_CODES.includes(error.code ?? "")
         ? "Trop de demandes. Patientez quelques minutes avant de réessayer."
-        : "L'email n'a pas pu être envoyé. Réessayez plus tard.",
+        : sendFailed,
     };
   }
 
@@ -57,7 +69,10 @@ export async function confirmSignIn(
   formData: FormData,
 ): Promise<ConfirmState> {
   const tokenHash = String(formData.get("token_hash") ?? "");
-  const invalidLink = { message: "Ce lien a expiré ou a déjà été utilisé." };
+  const invalidLink: ConfirmState = {
+    status: "invalid",
+    message: "Ce lien a expiré ou a déjà été utilisé.",
+  };
 
   if (!tokenHash) return invalidLink;
 
@@ -65,7 +80,14 @@ export async function confirmSignIn(
   const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: "email" });
 
   if (error) {
-    console.error("Sign-in confirmation failed:", error.code);
+    console.error("Sign-in confirmation failed:", error.code ?? error.status);
+    // The token is still valid: let the user try the same link again.
+    if (isTemporaryAuthError(error)) {
+      return {
+        status: "retry",
+        message: "La connexion n'a pas abouti. Patientez un instant, puis réessayez.",
+      };
+    }
     return invalidLink;
   }
 

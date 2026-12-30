@@ -4,8 +4,9 @@ import { ConfirmForm } from "./confirm-form";
 
 export const metadata: Metadata = {
   title: "Confirmer la connexion – Secret Weekend",
-  // The address contains a sign-in token.
-  referrer: "no-referrer",
+  // The address contains a sign-in token: never send it to other sites.
+  // "no-referrer" would break the form without JavaScript (Origin: null).
+  referrer: "same-origin",
 };
 
 export default function ConfirmPage({ searchParams }: PageProps<"/auth/confirm">) {

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { isTemporaryAuthError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "./auth/actions";
 
@@ -17,7 +18,16 @@ export default function Home() {
 
 async function AccountStatus() {
   const supabase = await createClient();
-  const { data } = await supabase.auth.getClaims();
+  const { data, error } = await supabase.auth.getClaims();
+
+  // The session may still be valid: do not suggest signing in again.
+  if (error && isTemporaryAuthError(error)) {
+    return (
+      <p className="error" role="alert">
+        Le service est momentanément indisponible. Rechargez la page dans un instant.
+      </p>
+    );
+  }
 
   if (!data) {
     return (
