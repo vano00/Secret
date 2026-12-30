@@ -171,9 +171,45 @@ describe("series", () => {
   });
 
   it("are updated by the admin only", async () => {
-    const update = "update public.series set status = 'finished' returning id";
+    const update = "update public.series set name = 'Renamed' returning id";
     expect(await rowsAs(ADMIN, update)).toHaveLength(2);
     expect(await rowsAs(ALICE, update)).toEqual([]);
+  });
+
+  const setStatus = (seriesId: string, status: string) =>
+    `update public.series set status = '${status}' where id = '${seriesId}' returning status`;
+
+  it("are finished then reopened by the admin", async () => {
+    await as(ADMIN, async (tx) => {
+      for (const status of ["finished", "in_progress"]) {
+        expect((await tx.query(setStatus(SERIES_B, status))).rows).toEqual([{ status }]);
+      }
+    });
+    expect(await rowsAs(BOB, setStatus(SERIES_B, "finished"))).toEqual([]);
+  });
+
+  it.each([
+    ["started without a draw", SERIES_A, "in_progress"],
+    ["finished from preparation", SERIES_A, "finished"],
+    ["brought back to preparation", SERIES_B, "preparation"],
+  ])("cannot be %s, even by the admin", async (_label, seriesId, status) => {
+    await expect(rowsAs(ADMIN, setStatus(seriesId, status))).rejects.toThrow(/not allowed/);
+  });
+
+  it("are started by a security definer function, as the draw will be", async () => {
+    await db.transaction(async (tx) => {
+      await tx.exec(`
+        create function public.fake_draw() returns void language sql security definer
+        set search_path = '' as
+        $$ update public.series set status = 'in_progress' where id = '${SERIES_A}' $$;
+        set local role authenticated;
+      `);
+      await tx.query("select public.fake_draw()");
+      await tx.exec("reset role");
+      const { rows } = await tx.query("select status from public.series where id = $1", [SERIES_A]);
+      expect(rows).toEqual([{ status: "in_progress" }]);
+      await tx.rollback();
+    });
   });
 
   it("cannot be deleted, even by the admin", async () => {

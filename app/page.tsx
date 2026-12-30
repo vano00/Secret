@@ -4,6 +4,7 @@ import { isTemporaryAuthError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "./auth/actions";
 import { ProfileForm } from "./profile/profile-form";
+import { StatusBadge } from "./series/status-badge";
 
 export default function Home() {
   return (
@@ -56,7 +57,7 @@ async function Dashboard({ userId }: { userId: string }) {
   const supabase = await createClient();
   // Row Level Security returns the user's own series, or all of them to the admin.
   const [{ data: series, error }, { data: profile }] = await Promise.all([
-    supabase.from("series").select("id, name").order("created_at"),
+    supabase.from("series").select("id, name, status").order("created_at"),
     supabase.from("profiles").select("first_name, email, is_admin").eq("id", userId).maybeSingle(),
   ]);
 
@@ -81,8 +82,11 @@ async function Dashboard({ userId }: { userId: string }) {
       <h2>{profile?.is_admin ? "Séries" : "Mes séries"}</h2>
       {series.length > 0 ? (
         <ul className="card list">
-          {series.map(({ id, name }) => (
-            <li key={id}>{profile?.is_admin ? <Link href={`/series/${id}`}>{name}</Link> : name}</li>
+          {series.map(({ id, name, status }) => (
+            <li key={id} className="title-row">
+              {profile?.is_admin ? <Link href={`/series/${id}`}>{name}</Link> : <span>{name}</span>}
+              <StatusBadge status={status} />
+            </li>
           ))}
         </ul>
       ) : (

@@ -5,7 +5,9 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { AddYearForm } from "./add-year-form";
+import { StatusBadge } from "../status-badge";
 import { InvitationCard } from "./invitation-card";
+import { StatusForm } from "./status-form";
 import { WeekendCard } from "./weekend-card";
 
 export const metadata: Metadata = { title: "Série – Secret Weekend" };
@@ -68,7 +70,10 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
 
   return (
     <>
-      <h1>{series.data.name}</h1>
+      <div className="title-row">
+        <h1>{series.data.name}</h1>
+        <StatusBadge status={series.data.status} />
+      </div>
       <h2>Week-ends ({years.length})</h2>
       <p>Un week-end par année. Les dates peuvent être saisies plus tard, même après le tirage.</p>
       {years.map(({ year, starts_on, ends_on }) => (
@@ -100,6 +105,12 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
         </ul>
       ) : (
         <p>Personne n&apos;a encore rejoint la série.</p>
+      )}
+      <h2>Statut</h2>
+      {inPreparation ? (
+        <p>La série passera « en cours » au moment du tirage.</p>
+      ) : (
+        <StatusForm seriesId={id} finished={series.data.status === "finished"} />
       )}
     </>
   );

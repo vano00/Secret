@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setFinished } from "@/app/series/[id]/status-actions";
 import { addYear, removeYear, saveDates } from "@/app/series/[id]/weekend-actions";
 import { createSeries } from "@/app/series/new/actions";
 
@@ -137,5 +138,25 @@ describe("saveDates", () => {
   it("reports a refused update", async () => {
     db.state.result = { data: [], error: null };
     expect((await save("2027-06-04", "2027-06-06")).message).toMatch(/Réessayez/);
+  });
+});
+
+describe("setFinished", () => {
+  const change = (finished: string) => setFinished({}, form({ series_id: "id", finished }));
+
+  it.each([
+    ["true", "in_progress", "finished"],
+    ["false", "finished", "in_progress"],
+  ])("with finished=%s, goes from %s to %s", async (finished, from, to) => {
+    expect(await change(finished)).toEqual({});
+    expect(db.query.update).toHaveBeenCalledWith({ status: to });
+    expect(db.query.eq).toHaveBeenCalledWith("status", from);
+  });
+
+  it("explains that nothing changed, or that it failed", async () => {
+    db.state.result = { data: [], error: null };
+    expect((await change("true")).message).toMatch(/déjà changé/);
+    failWith("23514");
+    expect((await change("true")).message).toMatch(/Réessayez/);
   });
 });
