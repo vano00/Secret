@@ -56,6 +56,42 @@ p {
   box-shadow: var(--shadow);
 }
 
+.accordion {
+  display: block;
+  padding: 0;
+}
+
+.accordion summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem;
+  border-radius: var(--radius);
+  list-style: none;
+  cursor: pointer;
+}
+
+.accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.accordion summary::after {
+  content: "+";
+  color: var(--color-primary);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.accordion[open] summary::after {
+  content: "−";
+}
+
+.accordion-content {
+  display: grid;
+  gap: 1rem;
+  padding: 0 1rem 1rem;
+}
+
 .button {
   display: block;
   width: 100%;
