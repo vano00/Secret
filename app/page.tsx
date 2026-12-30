@@ -88,6 +88,11 @@ async function Dashboard({ userId }: { userId: string }) {
       ) : (
         <p>Aucune série pour l&apos;instant.</p>
       )}
+      {profile?.is_admin && (
+        <Link className="button" href="/series/new">
+          Nouvelle série
+        </Link>
+      )}
     </>
   );
 }

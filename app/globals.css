@@ -24,6 +24,12 @@ h2 {
   line-height: 1.2;
 }
 
+h3 {
+  margin: 0;
+  font-size: 1.1rem;
+  line-height: 1.2;
+}
+
 a {
   color: var(--color-primary);
 }
@@ -87,8 +93,20 @@ p {
   gap: 0.25rem;
 }
 
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.stack {
+  display: grid;
+  gap: 1rem;
+}
+
 .field input {
   width: 100%;
+  min-width: 0;
   padding: 0.75rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);

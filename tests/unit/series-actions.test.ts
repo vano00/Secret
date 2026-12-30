@@ -1,0 +1,141 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { addYear, removeYear, saveDates } from "@/app/series/[id]/weekend-actions";
+import { createSeries } from "@/app/series/new/actions";
+
+// Every query builder method returns the same object, which resolves to `result`.
+const db = vi.hoisted(() => {
+  const state = { result: {} as object };
+  const query = {
+    insert: vi.fn(() => query),
+    update: vi.fn(() => query),
+    delete: vi.fn(() => query),
+    eq: vi.fn(() => query),
+    select: vi.fn(() => query),
+    single: vi.fn(() => query),
+    then: (resolve: (value: object) => void) => resolve(state.result),
+  };
+  return { state, query };
+});
+
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: () => db.query }) }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  redirect: (path: string) => {
+    throw new Error(`redirect:${path}`);
+  },
+}));
+vi.spyOn(console, "error").mockImplementation(() => {});
+
+function form(values: Record<string, string>) {
+  const data = new FormData();
+  Object.entries(values).forEach(([key, value]) => data.set(key, value));
+  return data;
+}
+
+const failWith = (code: string) => {
+  db.state.result = { data: null, error: { code } };
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.state.result = { data: [{ year: 2027 }], error: null };
+});
+
+describe("createSeries", () => {
+  it("creates the series, then opens it", async () => {
+    db.state.result = { data: { id: "new-id" }, error: null };
+    await expect(createSeries({}, form({ name: "  Les Alpes " }))).rejects.toThrow(
+      "redirect:/series/new-id",
+    );
+    expect(db.query.insert).toHaveBeenCalledWith({ name: "Les Alpes" });
+  });
+
+  it.each(["", "  ", "a".repeat(101)])("refuses the name %j", async (name) => {
+    expect((await createSeries({}, form({ name }))).message).toMatch(/1 à 100/);
+    expect(db.query.insert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the name when the creation fails", async () => {
+    failWith("42501");
+    expect(await createSeries({}, form({ name: "Les Alpes" }))).toMatchObject({
+      name: "Les Alpes",
+      message: expect.stringMatching(/pas pu être créée/),
+    });
+  });
+});
+
+describe("addYear", () => {
+  const add = (year: string) => addYear({}, form({ series_id: "id", year }));
+
+  it("adds the year to the series", async () => {
+    expect(await add("2027")).toEqual({});
+    expect(db.query.insert).toHaveBeenCalledWith({ series_id: "id", year: 2027 });
+  });
+
+  it.each(["", "abc", "1999", "2101", "2027.5"])("refuses the year %j", async (year) => {
+    expect((await add(year)).message).toMatch(/entre 2000 et 2100/);
+    expect(db.query.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["23505", /déjà dans la série/],
+    ["42501", /plus en préparation/],
+    ["XX000", /Réessayez/],
+  ])("explains the %s error", async (code, message) => {
+    failWith(code);
+    expect((await add("2027")).message).toMatch(message);
+  });
+});
+
+describe("removeYear", () => {
+  const remove = () => removeYear({}, form({ series_id: "id", year: "2027" }));
+
+  it("removes that year of that series only", async () => {
+    expect(await remove()).toEqual({});
+    expect(db.query.eq.mock.calls).toEqual([
+      ["series_id", "id"],
+      ["year", 2027],
+    ]);
+  });
+
+  it("explains that years are locked after preparation", async () => {
+    db.state.result = { data: [], error: null };
+    expect((await remove()).message).toMatch(/plus en préparation/);
+  });
+});
+
+describe("saveDates", () => {
+  const save = (starts_on: string, ends_on: string) =>
+    saveDates({}, form({ series_id: "id", year: "2027", starts_on, ends_on }));
+
+  it.each([
+    ["a weekend", "2027-06-04", "2027-06-06"],
+    ["a single day", "2027-06-04", "2027-06-04"],
+    ["New Year's Eve", "2027-12-31", "2028-01-02"],
+  ])("saves %s", async (_label, startsOn, endsOn) => {
+    expect(await save(startsOn, endsOn)).toMatchObject({ saved: true });
+    expect(db.query.update).toHaveBeenCalledWith({ starts_on: startsOn, ends_on: endsOn });
+  });
+
+  it("clears both dates", async () => {
+    expect(await save("", "")).toMatchObject({ saved: true });
+    expect(db.query.update).toHaveBeenCalledWith({ starts_on: null, ends_on: null });
+  });
+
+  it.each([
+    ["2027-06-04", "", /deux dates/],
+    ["2027-06-06", "2027-06-04", /après le début/],
+    ["2028-06-04", "2028-06-06", /commencer en 2027/],
+    ["2027-6-4", "2027-06-06", /dates valides/],
+  ])("refuses %j to %j and keeps the input", async (startsOn, endsOn, message) => {
+    const state = await save(startsOn, endsOn);
+    expect(state).toMatchObject({ startsOn, endsOn });
+    expect(state.message).toMatch(message);
+    expect(db.query.update).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused update", async () => {
+    db.state.result = { data: [], error: null };
+    expect((await save("2027-06-04", "2027-06-06")).message).toMatch(/Réessayez/);
+  });
+});
