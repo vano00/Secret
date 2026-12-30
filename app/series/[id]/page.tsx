@@ -1,0 +1,82 @@
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { createClient } from "@/lib/supabase/server";
+import { InvitationCard } from "./invitation-card";
+
+export const metadata: Metadata = { title: "Série – Secret Weekend" };
+
+export default function SeriesPage({ params }: PageProps<"/series/[id]">) {
+  return (
+    <main className="page">
+      <Link href="/">← Accueil</Link>
+      <Suspense fallback={<p>Chargement…</p>}>
+        <SeriesAdmin params={params} />
+      </Suspense>
+    </main>
+  );
+}
+
+/** Admin only. Never show anything about teams here. */
+async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">) {
+  const { id } = await params;
+  const supabase = await createClient();
+  const { data: session } = await supabase.auth.getClaims();
+  if (!session) notFound();
+
+  const [profile, series, invitation, participants] = await Promise.all([
+    supabase.from("profiles").select("is_admin").eq("id", session.claims.sub).maybeSingle(),
+    supabase.from("series").select("name, status").eq("id", id).maybeSingle(),
+    supabase.from("series_invitations").select("token").eq("series_id", id).maybeSingle(),
+    supabase
+      .from("series_participants")
+      .select("profile_id, profiles (first_name, email)")
+      .eq("series_id", id)
+      .order("joined_at"),
+  ]);
+
+  // 22P02: the address does not contain a valid identifier.
+  if (series.error?.code === "22P02") notFound();
+  const error = profile.error ?? series.error ?? invitation.error ?? participants.error;
+  if (error) {
+    console.error("Reading a series failed:", error.code);
+    return (
+      <p className="error" role="alert">
+        Le service est momentanément indisponible. Rechargez la page dans un instant.
+      </p>
+    );
+  }
+  if (!profile.data?.is_admin || !series.data) notFound();
+
+  const requestHeaders = await headers();
+  const protocol = requestHeaders.get("x-forwarded-proto") ?? "http";
+  const siteUrl = `${protocol}://${requestHeaders.get("host")}`;
+  const people = participants.data ?? [];
+
+  return (
+    <>
+      <h1>{series.data.name}</h1>
+      <h2>Invitation</h2>
+      {series.data.status === "preparation" ? (
+        <InvitationCard
+          seriesId={id}
+          url={invitation.data && `${siteUrl}/invitation/${invitation.data.token}`}
+        />
+      ) : (
+        <p>La série n&apos;est plus en préparation : les inscriptions sont closes.</p>
+      )}
+      <h2>Participants ({people.length})</h2>
+      {people.length > 0 ? (
+        <ul className="card list">
+          {people.map(({ profile_id, profiles }) => (
+            <li key={profile_id}>{profiles.first_name ?? profiles.email}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>Personne n&apos;a encore rejoint la série.</p>
+      )}
+    </>
+  );
+}

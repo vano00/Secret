@@ -5,14 +5,24 @@ import { requestSignInLink, type LinkRequestState } from "../auth/actions";
 
 const initialState: LinkRequestState = { status: "idle" };
 
-export function LoginForm() {
+/** With an invitation, also creates the account of a new user. */
+export function LoginForm({ invitationToken }: { invitationToken?: string }) {
   const [state, formAction, pending] = useActionState(requestSignInLink, initialState);
 
   if (state.status === "sent") {
     return (
       <div className="card" role="status">
         <p>
-          Un lien de connexion a été envoyé à <strong>{state.email}</strong>.
+          {invitationToken ? (
+            <>
+              Un lien de connexion a été envoyé à <strong>{state.email}</strong>.
+            </>
+          ) : (
+            <>
+              Si <strong>{state.email}</strong> a un compte, un lien de connexion vient de lui être
+              envoyé.
+            </>
+          )}
         </p>
         <p>Il est valable une heure. Pensez à vérifier vos courriers indésirables.</p>
       </div>
@@ -21,7 +31,12 @@ export function LoginForm() {
 
   return (
     <form action={formAction} className="card">
-      <p>Recevez un lien de connexion par email. Votre compte est créé à la première connexion.</p>
+      <p>
+        {invitationToken
+          ? "Saisissez votre adresse email pour recevoir un lien de connexion."
+          : "Recevez un lien de connexion par email. Pas encore de compte ? Utilisez le lien d'invitation que vous avez reçu."}
+      </p>
+      {invitationToken && <input type="hidden" name="invitation_token" value={invitationToken} />}
       <div className="field">
         <label htmlFor="email">Adresse email</label>
         <input

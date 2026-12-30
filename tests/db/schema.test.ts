@@ -26,6 +26,9 @@ const BOB = "00000000-0000-0000-0000-000000000003";
 const SERIES_A = "00000000-0000-0000-0000-00000000000a";
 const SERIES_B = "00000000-0000-0000-0000-00000000000b";
 
+const TOKEN_A = "token-of-series-a";
+const TOKEN_B = "token-of-series-b";
+
 const DENIED = /permission denied/;
 const RLS = /row-level security/;
 
@@ -78,13 +81,21 @@ beforeAll(async () => {
       ('${SERIES_A}', 2027), ('${SERIES_A}', 2028), ('${SERIES_B}', 2027);
     insert into public.series_participants (series_id, profile_id) values
       ('${SERIES_A}', '${ALICE}'), ('${SERIES_B}', '${BOB}');
+    insert into public.series_invitations (series_id, token) values
+      ('${SERIES_A}', '${TOKEN_A}'), ('${SERIES_B}', '${TOKEN_B}');
   `);
 }, 30_000);
 
 afterAll(() => db?.close());
 
 describe("signed-out visitors", () => {
-  it.each(["profiles", "series", "series_weekends", "series_participants"])(
+  it.each([
+    "profiles",
+    "series",
+    "series_weekends",
+    "series_participants",
+    "series_invitations",
+  ])(
     "cannot read %s",
     async (table) => {
       await expect(rowsAs(null, `select * from public.${table}`)).rejects.toThrow(DENIED);
@@ -240,4 +251,110 @@ describe("series participants", () => {
       ),
     ).rejects.toThrow(DENIED);
   });
+});
+
+describe("series invitations", () => {
+  const create = (seriesId: string) =>
+    `insert into public.series_invitations (series_id) values ('${seriesId}') returning token`;
+  const disable = (seriesId: string) =>
+    `delete from public.series_invitations where series_id = '${seriesId}' returning series_id`;
+
+  it("are visible to the admin only", async () => {
+    const select = "select token from public.series_invitations";
+    expect(await rowsAs(ADMIN, select)).toHaveLength(2);
+    expect(await rowsAs(ALICE, select)).toEqual([]);
+  });
+
+  it("are disabled then renewed with another token by the admin", async () => {
+    await as(ADMIN, async (tx) => {
+      expect((await tx.query(disable(SERIES_A))).rows).toHaveLength(1);
+      const { rows } = await tx.query<{ token: string }>(create(SERIES_A));
+      expect(rows[0].token).toMatch(/^[0-9a-f]{32}$/);
+    });
+  });
+
+  it("cannot be created after preparation", async () => {
+    await as(ADMIN, async (tx) => {
+      await tx.query(disable(SERIES_B));
+      await expect(tx.query(create(SERIES_B))).rejects.toThrow(RLS);
+    });
+  });
+
+  it("cannot be managed by participants", async () => {
+    expect(await rowsAs(ALICE, disable(SERIES_A))).toEqual([]);
+    await expect(rowsAs(ALICE, create(SERIES_A))).rejects.toThrow(RLS);
+  });
+
+  it("never let anyone choose the token", async () => {
+    await expect(
+      rowsAs(
+        ADMIN,
+        `insert into public.series_invitations (series_id, token) values ('${SERIES_A}', 'easy')`,
+      ),
+    ).rejects.toThrow(DENIED);
+  });
+
+  it("reveal the series name to visitors holding a valid link only", async () => {
+    const get = (token: string) => `select * from public.get_invitation('${token}')`;
+    const invitation = { series_name: "Series A", already_joined: false };
+    expect(await rowsAs(null, get(TOKEN_A))).toEqual([invitation]);
+    expect(await rowsAs(BOB, get(TOKEN_A))).toEqual([invitation]);
+    expect(await rowsAs(ALICE, get(TOKEN_A))).toEqual([{ ...invitation, already_joined: true }]);
+    expect(await rowsAs(null, get("unknown"))).toEqual([]);
+    // Series B is no longer in preparation.
+    expect(await rowsAs(null, get(TOKEN_B))).toEqual([]);
+  });
+});
+
+describe("joining a series", () => {
+  const join = (token: string) => `select public.join_series('${token}') as joined`;
+
+  it("adds the caller once, even when repeated", async () => {
+    await as(BOB, async (tx) => {
+      for (let i = 0; i < 2; i++) {
+        expect((await tx.query(join(TOKEN_A))).rows).toEqual([{ joined: true }]);
+      }
+      const { rows } = await tx.query("select series_id from public.series_participants");
+      expect(rows).toHaveLength(2);
+    });
+  });
+
+  it.each(["unknown", TOKEN_B])("is refused with the invalid link %s", async (token) => {
+    await as(ALICE, async (tx) => {
+      expect((await tx.query(join(token))).rows).toEqual([{ joined: false }]);
+      const { rows } = await tx.query("select series_id from public.series_participants");
+      expect(rows).toEqual([{ series_id: SERIES_A }]);
+    });
+  });
+
+  it("requires being signed in", async () => {
+    await expect(rowsAs(null, join(TOKEN_A))).rejects.toThrow(DENIED);
+  });
+});
+
+describe("sign-up", () => {
+  const signUp = (metadata: object | null) =>
+    db.transaction(async (tx) => {
+      await tx.query(
+        `insert into auth.users (id, email, raw_user_meta_data)
+         values (gen_random_uuid(), 'carol@example.com', $1)`,
+        [metadata],
+      );
+      const { rows } = await tx.query(
+        "select 1 from public.profiles where email = 'carol@example.com'",
+      );
+      await tx.rollback();
+      return rows.length;
+    });
+
+  it("is accepted with a valid invitation", async () => {
+    expect(await signUp({ invitation_token: TOKEN_A })).toBe(1);
+  });
+
+  it.each([null, {}, { invitation_token: "unknown" }, { invitation_token: TOKEN_B }])(
+    "is refused with %j",
+    async (metadata) => {
+      await expect(signUp(metadata)).rejects.toThrow(/valid invitation is required/);
+    },
+  );
 });

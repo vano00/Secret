@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import type { Database } from "./database.types";
 
 /**
@@ -7,6 +8,8 @@ import type { Database } from "./database.types";
  * Create a new one for every request: it is bound to that request's cookies.
  */
 export async function createClient() {
+  // Never query during a prerender: requests are aborted there and look like errors.
+  await connection();
   const cookieStore = await cookies();
 
   return createServerClient<Database>(

@@ -61,6 +61,33 @@ export type Database = {
         }
         Relationships: []
       }
+      series_invitations: {
+        Row: {
+          created_at: string
+          series_id: string
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          series_id: string
+          token?: string
+        }
+        Update: {
+          created_at?: string
+          series_id?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "series_invitations_series_id_fkey"
+            columns: ["series_id"]
+            isOneToOne: true
+            referencedRelation: "series"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       series_participants: {
         Row: {
           joined_at: string
@@ -130,7 +157,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      get_invitation: {
+        Args: { invitation_token: string }
+        Returns: {
+          already_joined: boolean
+          series_name: string
+        }[]
+      }
+      join_series: { Args: { invitation_token: string }; Returns: boolean }
     }
     Enums: {
       series_status: "preparation" | "in_progress" | "finished"

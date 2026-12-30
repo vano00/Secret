@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { isInvitationToken } from "@/lib/invitations";
 import { isTemporaryAuthError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -19,7 +20,10 @@ export type ConfirmState = {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RATE_LIMIT_CODES = ["over_email_send_rate_limit", "over_request_rate_limit"];
 
-/** Emails a sign-in link. The account is created on the first request. */
+/**
+ * Emails a sign-in link. An account is only created when the form comes from a
+ * valid invitation, which the database checks again on sign-up.
+ */
 export async function requestSignInLink(
   _previous: LinkRequestState,
   formData: FormData,
@@ -42,13 +46,34 @@ export async function requestSignInLink(
   }
 
   const supabase = await createClient();
+  const invitationToken = formData.get("invitation_token");
+
+  if (invitationToken !== null) {
+    const { data, error } = isInvitationToken(invitationToken)
+      ? await supabase.rpc("get_invitation", { invitation_token: invitationToken })
+      : { data: [], error: null };
+    if (error) {
+      console.error("Reading an invitation failed:", error.code);
+      return { status: "error", email, message: sendFailed };
+    }
+    if (data.length === 0) {
+      return { status: "error", email, message: "Ce lien d'invitation n'est plus valable." };
+    }
+  }
+
+  // Supabase only accepts the addresses of its redirect allow list.
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    // Supabase only accepts the addresses of its redirect allow list.
-    options: { emailRedirectTo: `${origin}/auth/confirm` },
+    options: invitationToken
+      ? {
+          emailRedirectTo: `${origin}/invitation/${invitationToken}/confirm`,
+          data: { invitation_token: invitationToken },
+        }
+      : { emailRedirectTo: `${origin}/auth/confirm`, shouldCreateUser: false },
   });
 
-  if (error) {
+  // Unknown address: answer as usual, to not reveal who has an account.
+  if (error && error.code !== "otp_disabled") {
     // Never log the email address.
     console.error("Sign-in link request failed:", error.code);
     return {
@@ -63,7 +88,7 @@ export async function requestSignInLink(
   return { status: "sent", email };
 }
 
-/** Exchanges the single-use token of the email for a session. */
+/** Exchanges the single-use token of the email for a session, then joins the series if invited. */
 export async function confirmSignIn(
   _previous: ConfirmState,
   formData: FormData,
@@ -89,6 +114,15 @@ export async function confirmSignIn(
       };
     }
     return invalidLink;
+  }
+
+  const invitationToken = formData.get("invitation_token");
+  if (isInvitationToken(invitationToken)) {
+    const { data: joined } = await supabase.rpc("join_series", {
+      invitation_token: invitationToken,
+    });
+    // Signed in but not registered: that page explains why or offers to retry.
+    if (!joined) redirect(`/invitation/${invitationToken}`);
   }
 
   redirect("/");
