@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { isTemporaryAuthError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "./auth/actions";
+import { ProfileForm } from "./profile/profile-form";
 
 export default function Home() {
   return (
@@ -39,23 +40,24 @@ async function AccountStatus() {
 
   return (
     <>
-      <SeriesList userId={data.claims.sub} />
+      <Dashboard userId={data.claims.sub} />
       <form action={signOut} className="card">
         <p>
           Vous êtes connecté avec l&apos;adresse <strong>{data.claims.email}</strong>.
         </p>
+        <Link href="/profile">Modifier mon profil</Link>
         <button className="button button-secondary">Se déconnecter</button>
       </form>
     </>
   );
 }
 
-async function SeriesList({ userId }: { userId: string }) {
+async function Dashboard({ userId }: { userId: string }) {
   const supabase = await createClient();
   // Row Level Security returns the user's own series, or all of them to the admin.
   const [{ data: series, error }, { data: profile }] = await Promise.all([
     supabase.from("series").select("id, name").order("created_at"),
-    supabase.from("profiles").select("is_admin").eq("id", userId).maybeSingle(),
+    supabase.from("profiles").select("first_name, email, is_admin").eq("id", userId).maybeSingle(),
   ]);
 
   if (error) {
@@ -69,6 +71,13 @@ async function SeriesList({ userId }: { userId: string }) {
 
   return (
     <>
+      {profile?.first_name && <p>Bonjour {profile.first_name} !</p>}
+      {profile && !profile.first_name && (
+        <>
+          <h2>Comment vous appelez-vous ?</h2>
+          <ProfileForm firstName={null} email={profile.email} />
+        </>
+      )}
       <h2>{profile?.is_admin ? "Séries" : "Mes séries"}</h2>
       {series.length > 0 ? (
         <ul className="card list">
