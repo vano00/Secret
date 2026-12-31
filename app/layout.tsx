@@ -4,7 +4,6 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Secret Weekend",
-  description: "Des week-ends surprises entre amis",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
