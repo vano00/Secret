@@ -592,6 +592,88 @@ describe("the draw", () => {
       expect(rows[0].content).not.toContain("profile_id");
     });
   });
+
+  describe("summary", () => {
+    const summary = `select * from public.get_draw_summary('${SERIES_A}')`;
+
+    async function summaryAsAdmin(tx: Transaction) {
+      await signInAs(tx, ADMIN);
+      const { rows } = await tx.query(summary);
+      await tx.exec("reset role");
+      return rows;
+    }
+
+    /** Replaces the stored draw with `content`, encrypted with the real key. */
+    const store = (tx: Transaction, content: string) =>
+      tx.query(
+        `update private.draws
+         set assignments = extensions.pgp_sym_encrypt($1, private.assignments_key())`,
+        [content],
+      );
+
+    // Strict equality on purpose: these three totals are all the admin may get.
+    it.each([
+      [12, 3],
+      [10, 3],
+      [3, 1],
+    ])("gives the admin three totals only, for %i people and %i years", async (people, years) => {
+      await withSeries(people, years, async (tx) => {
+        await drawAsAdmin(tx, people, years);
+        expect(await summaryAsAdmin(tx)).toStrictEqual([
+          { assigned_count: people, participant_count: people, team_count: years },
+        ]);
+      });
+    });
+
+    it("counts what is really stored", async () => {
+      await withSeries(12, 3, async (tx) => {
+        await drawAsAdmin(tx);
+        const [first, ...others] = await decrypt(tx);
+        // One person missing, another twice, and a stranger.
+        await store(
+          tx,
+          JSON.stringify([...others, others[0], { profile_id: ALICE, year: first.year }]),
+        );
+        expect(await summaryAsAdmin(tx)).toEqual([
+          { assigned_count: 11, participant_count: 12, team_count: 3 },
+        ]);
+        await store(tx, "[]");
+        expect(await summaryAsAdmin(tx)).toEqual([
+          { assigned_count: 0, participant_count: 12, team_count: 0 },
+        ]);
+      });
+    });
+
+    it("is empty without a draw", async () => {
+      expect(await rowsAs(ADMIN, summary)).toEqual([]);
+    });
+
+    it("fails without the key", async () => {
+      await withSeries(12, 3, async (tx) => {
+        await drawAsAdmin(tx);
+        await tx.exec("delete from vault.secrets");
+        await expect(summaryAsAdmin(tx)).rejects.toThrow(/^The draw cannot be read$/);
+      });
+    });
+
+    it.each([
+      "leaked-content",
+      '[{"profile_id": "leaked-content", "year": 2031}]',
+    ])("never quotes the content in an error: %s", async (content) => {
+      await withSeries(12, 3, async (tx) => {
+        await drawAsAdmin(tx);
+        await store(tx, content);
+        const error = await summaryAsAdmin(tx).catch((reason) => reason);
+        expect(error.message).toBe("The draw cannot be read");
+        expect(`${error.detail} ${error.where}`).not.toContain("leaked-content");
+      });
+    });
+
+    it("is reserved for the admin", async () => {
+      await expect(rowsAs(ALICE, summary)).rejects.toThrow(/Only the admin/);
+      await expect(rowsAs(null, summary)).rejects.toThrow(DENIED);
+    });
+  });
 });
 
 describe("the golden rule", () => {
@@ -641,6 +723,7 @@ describe("the golden rule", () => {
     `);
     expect(rows.map((row) => row.name)).toEqual([
       "draw_teams(uuid,integer,integer[])",
+      "get_draw_summary(uuid)",
       "get_invitation(text)",
       "join_series(text)",
       "private.is_admin()",

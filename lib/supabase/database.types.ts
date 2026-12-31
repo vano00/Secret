@@ -165,6 +165,14 @@ export type Database = {
         }
         Returns: boolean
       }
+      get_draw_summary: {
+        Args: { target_series_id: string }
+        Returns: {
+          assigned_count: number
+          participant_count: number
+          team_count: number
+        }[]
+      }
       get_invitation: {
         Args: { invitation_token: string }
         Returns: {

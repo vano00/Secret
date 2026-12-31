@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { AddYearForm } from "./add-year-form";
 import { StatusBadge } from "../status-badge";
 import { DrawForm } from "./draw-form";
+import { DrawSummary } from "./draw-summary";
 import { InvitationCard } from "./invitation-card";
 import { StatusForm } from "./status-form";
 import { WeekendCard } from "./weekend-card";
@@ -129,6 +130,8 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
         </>
       ) : (
         <>
+          <h2>Tirage</h2>
+          <DrawSummary seriesId={id} yearCount={years.length} />
           <h2>Statut</h2>
           <StatusForm seriesId={id} finished={series.data.status === "finished"} />
         </>
