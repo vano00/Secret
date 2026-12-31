@@ -26,7 +26,7 @@ Application web pour organiser des week-ends surprises entre 12 amis : chaque an
 
 ## 2. Règles métier fondamentales
 
-- **Tirage** : lancé par l'admin ; répartit les participants en équipes équilibrées (une personne d'écart au plus) et assigne chaque équipe à une année. Possible dès qu'il y a au moins un participant par année, sans maximum. Aucun humain ne voit la table complète des affectations.
+- **Tirage** : lancé par l'admin ; répartit les participants en équipes équilibrées (une personne d'écart au plus) et assigne chaque équipe à une année. Possible à partir de 2 années et 4 participants, avec au moins un participant par année, sans maximum. Aucun humain ne voit la table complète des affectations.
 - **Révélation** : chaque participant découvre immédiatement après le tirage uniquement sa propre équipe, ses co-équipiers et son année d'organisation. Il ne voit jamais les autres équipes ni leur année.
 - **Séries multiples** : plusieurs séries (éditions) peuvent coexister en parallèle ; toutes les données sont cloisonnées par série.
 - **Comptes** : inscription par lien d'invitation ; profil minimal (prénom, email). Pas de collecte d'allergies ni de contraintes.

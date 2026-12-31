@@ -25,7 +25,7 @@ describe("DrawSummary", () => {
     [10, 3, "10/10 participants assignés, 3 équipes formées (1 équipe de 4, 2 équipes de 3)"],
     [11, 3, "11/11 participants assignés, 3 équipes formées (2 équipes de 4, 1 équipe de 3)"],
     [6, 3, "6/6 participants assignés, 3 équipes formées (3 équipes de 2)"],
-    [2, 2, "2/2 participants assignés, 2 équipes formées (2 équipes de 1)"],
+    [4, 3, "4/4 participants assignés, 3 équipes formées (1 équipe de 2, 2 équipes de 1)"],
     [3, 1, "3/3 participants assignés, 1 équipe formée (1 équipe de 3)"],
   ])("describes a draw of %i people over %i years", async (people, years, text) => {
     answer(people, people, years);

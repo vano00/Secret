@@ -15,12 +15,9 @@ describe("DrawForm", () => {
     expect(html).not.toContain("Attention");
   });
 
-  it.each([
-    ["one year", [2031], "tout le monde est dans la même équipe"],
-    ["two years", [2031, 2032], "peut déduire l&#x27;autre équipe"],
-  ])("warns that the secret is weak with %s, without blocking", (_, years, warning) => {
-    const html = render(4, years);
-    expect(html).toContain(warning);
+  it("warns that the secret is weak with two years, without blocking", () => {
+    const html = render(4, [2031, 2032]);
+    expect(html).toContain("Attention");
     expect(html).toContain("Lancer le tirage");
     expect(html).not.toContain("disabled");
   });

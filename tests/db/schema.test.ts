@@ -473,10 +473,10 @@ describe("the draw", () => {
     [10, 3, [3, 3, 4]],
     [7, 3, [2, 2, 3]],
     [6, 3, [2, 2, 2]],
-    [2, 2, [1, 1]],
+    [4, 2, [2, 2]],
+    [4, 3, [1, 1, 2]],
+    [4, 4, [1, 1, 1, 1]],
     [12, 2, [6, 6]],
-    [3, 1, [3]],
-    [1, 1, [1]],
   ])("puts %i people in one team per year, for %i years", async (people, years, sizes) => {
     await withSeries(people, years, async (tx) => {
       expect(await drawAsAdmin(tx, people, years)).toEqual([{ drawn: true }]);
@@ -517,9 +517,10 @@ describe("the draw", () => {
   });
 
   it.each([
-    [1, 2],
-    [2, 3],
-    [0, 1],
+    [12, 1],
+    [3, 2],
+    [3, 3],
+    [4, 5],
     [12, 0],
     [0, 0],
   ])("is refused with %i people for %i years", async (people, years) => {
@@ -620,7 +621,7 @@ describe("the draw", () => {
     it.each([
       [12, 3],
       [10, 3],
-      [3, 1],
+      [4, 2],
     ])("gives the admin three totals only, for %i people and %i years", async (people, years) => {
       await withSeries(people, years, async (tx) => {
         await drawAsAdmin(tx, people, years);
