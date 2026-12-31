@@ -27,13 +27,13 @@ export async function DrawSummary({ seriesId, yearCount }: Props) {
   }
 
   const { assigned_count: assigned, participant_count: participants, team_count: teams } = data;
-  const complete = assigned > 0 && assigned === participants && teams === yearCount;
+  const complete = assigned === participants && teams === yearCount;
 
   return (
     <div className="card">
       <p>
-        {assigned}/{participants} {participants > 1 ? "participants assignés" : "participant assigné"},{" "}
-        {teams} {teams > 1 ? "équipes formées" : "équipe formée"}
+        {assigned}/{participants} participants assignés, {teams}{" "}
+        {teams > 1 ? "équipes formées" : "équipe formée"}
         {complete && ` (${describeSizes(participants, teams)})`}
       </p>
       {!complete && (
