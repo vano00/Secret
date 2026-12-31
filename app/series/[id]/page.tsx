@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { AddYearForm } from "./add-year-form";
 import { StatusBadge } from "../status-badge";
+import { DrawForm } from "./draw-form";
 import { InvitationCard } from "./invitation-card";
 import { StatusForm } from "./status-form";
 import { WeekendCard } from "./weekend-card";
@@ -66,6 +67,9 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
   const people = participants.data ?? [];
   const years = weekends.data ?? [];
   const inPreparation = series.data.status === "preparation";
+  // Same rule as in draw_teams: one team of 3 or 4 per year.
+  const drawable =
+    years.length > 0 && people.length >= 3 * years.length && people.length <= 4 * years.length;
   const nextYear = (years.at(-1)?.year ?? new Date().getFullYear()) + 1;
 
   return (
@@ -106,11 +110,24 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
       ) : (
         <p>Personne n&apos;a encore rejoint la série.</p>
       )}
-      <h2>Statut</h2>
       {inPreparation ? (
-        <p>La série passera « en cours » au moment du tirage.</p>
+        <>
+          <h2>Tirage</h2>
+          {drawable ? (
+            <DrawForm seriesId={id} participantCount={people.length} yearCount={years.length} />
+          ) : (
+            <p>
+              {years.length === 0
+                ? "Ajoutez d'abord les années de la série."
+                : `Il faut une équipe de 3 ou 4 par année, donc de ${3 * years.length} à ${4 * years.length} participants pour ${years.length} ${years.length > 1 ? "années" : "année"}. Vous en avez ${people.length} : ajustez les années ou les inscriptions.`}
+            </p>
+          )}
+        </>
       ) : (
-        <StatusForm seriesId={id} finished={series.data.status === "finished"} />
+        <>
+          <h2>Statut</h2>
+          <StatusForm seriesId={id} finished={series.data.status === "finished"} />
+        </>
       )}
     </>
   );

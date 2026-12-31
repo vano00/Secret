@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { drawTeams } from "@/app/series/[id]/draw-actions";
 import { setFinished } from "@/app/series/[id]/status-actions";
 import { addYear, removeYear, saveDates } from "@/app/series/[id]/weekend-actions";
 import { createSeries } from "@/app/series/new/actions";
@@ -15,10 +16,12 @@ const db = vi.hoisted(() => {
     single: vi.fn(() => query),
     then: (resolve: (value: object) => void) => resolve(state.result),
   };
-  return { state, query };
+  return { state, query, rpc: vi.fn(async () => state.result) };
 });
 
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: () => db.query }) }));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({ from: () => db.query, rpc: db.rpc }),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
@@ -158,5 +161,33 @@ describe("setFinished", () => {
     expect((await change("true")).message).toMatch(/déjà changé/);
     failWith("23514");
     expect((await change("true")).message).toMatch(/Réessayez/);
+  });
+});
+
+describe("drawTeams", () => {
+  const draw = (values = {}) => drawTeams({}, form({ series_id: "id", confirmed: "on", ...values }));
+
+  it("starts the draw and answers nothing about its result", async () => {
+    db.state.result = { data: true, error: null };
+    expect(await draw()).toEqual({});
+    expect(db.rpc).toHaveBeenCalledWith("draw_teams", { target_series_id: "id" });
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("requires a confirmation", async () => {
+    expect((await draw({ confirmed: "" })).message).toMatch(/Cochez/);
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
+
+  it("explains that the series changed", async () => {
+    db.state.result = { data: false, error: null };
+    expect((await draw()).message).toMatch(/plus possible/);
+  });
+
+  it("reports a failure without its details", async () => {
+    const error = { code: "23502", message: "secret", details: "secret", hint: "secret" };
+    db.state.result = { data: null, error };
+    expect(await draw()).toEqual({ message: expect.stringMatching(/Réessayez/) });
+    expect(vi.mocked(console.error).mock.calls).toEqual([["The draw failed:", "23502"]]);
   });
 });

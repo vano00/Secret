@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // Runs the real migrations on an embedded PostgreSQL. This stub reproduces what
@@ -18,6 +19,18 @@ const SUPABASE_STUB = `
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant usage on schema auth, public to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
+
+  create schema extensions;
+  grant usage on schema extensions to anon, authenticated;
+  create extension pgcrypto with schema extensions;
+
+  -- Vault without its own encryption, which is not what is tested here.
+  create schema vault;
+  create table vault.secrets (name text unique, secret text, description text);
+  create view vault.decrypted_secrets as select name, secret as decrypted_secret from vault.secrets;
+  create function vault.create_secret(new_secret text, new_name text, new_description text)
+  returns void language sql as
+    $$ insert into vault.secrets values (new_name, new_secret, new_description) $$;
 `;
 
 const ADMIN = "00000000-0000-0000-0000-000000000001";
@@ -60,7 +73,7 @@ async function rowsAs(userId: string | null, sql: string) {
 }
 
 beforeAll(async () => {
-  db = await PGlite.create();
+  db = await PGlite.create({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_STUB);
 
   const dir = join(process.cwd(), "supabase/migrations");
@@ -393,4 +406,226 @@ describe("sign-up", () => {
       await expect(signUp(metadata)).rejects.toThrow(/valid invitation is required/);
     },
   );
+});
+
+describe("the draw", () => {
+  type Assignment = { profile_id: string; year: number };
+
+  const draw = (seriesId = SERIES_A) => `select public.draw_teams('${seriesId}') as drawn`;
+
+  /** Prepares series A with fictitious people, runs `work`, then undoes everything. */
+  async function withSeries(
+    participantCount: number,
+    yearCount: number,
+    work: (tx: Transaction) => Promise<void>,
+  ) {
+    await db.transaction(async (tx) => {
+      await tx.exec(`
+        delete from public.series_participants where series_id = '${SERIES_A}';
+        delete from public.series_weekends where series_id = '${SERIES_A}';
+        insert into auth.users (id, email, raw_user_meta_data)
+          select gen_random_uuid(), 'person' || n || '@example.com',
+            '{"invitation_token": "${TOKEN_A}"}'
+          from generate_series(1, ${participantCount}) n;
+        insert into public.series_participants (series_id, profile_id)
+          select '${SERIES_A}', id from public.profiles where email like 'person%';
+        insert into public.series_weekends (series_id, year)
+          select '${SERIES_A}', 2030 + n from generate_series(1, ${yearCount}) n;
+      `);
+      await work(tx);
+      await tx.rollback();
+    });
+  }
+
+  async function signInAs(tx: Transaction, userId: string) {
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [userId]);
+    await tx.exec("set local role authenticated");
+  }
+
+  async function drawAsAdmin(tx: Transaction) {
+    await signInAs(tx, ADMIN);
+    const { rows } = await tx.query(draw());
+    await tx.exec("reset role");
+    return rows;
+  }
+
+  const statusOf = async (tx: Transaction) =>
+    (await tx.query("select status from public.series where id = $1", [SERIES_A])).rows;
+
+  /** Superuser on fictitious data: the application has no way to do this. */
+  async function decrypt(tx: Transaction) {
+    const { rows } = await tx.query<{ assignments: Assignment[] }>(
+      `select extensions.pgp_sym_decrypt(assignments, private.assignments_key())::jsonb as assignments
+       from private.draws where series_id = $1`,
+      [SERIES_A],
+    );
+    return rows[0].assignments;
+  }
+
+  it.each([
+    [12, 3, [4, 4, 4]],
+    [12, 4, [3, 3, 3, 3]],
+    [10, 3, [3, 3, 4]],
+    [3, 1, [3]],
+  ])("puts %i people in one team per year, for %i years", async (people, years, sizes) => {
+    await withSeries(people, years, async (tx) => {
+      expect(await drawAsAdmin(tx)).toEqual([{ drawn: true }]);
+      expect(await statusOf(tx)).toEqual([{ status: "in_progress" }]);
+
+      const assignments = await decrypt(tx);
+      const { rows: participants } = await tx.query<{ profile_id: string }>(
+        "select profile_id from public.series_participants where series_id = $1",
+        [SERIES_A],
+      );
+      expect(assignments.map((a) => a.profile_id).sort()).toEqual(
+        participants.map((p) => p.profile_id).sort(),
+      );
+      const teams = new Map<number, number>();
+      assignments.forEach(({ year }) => teams.set(year, (teams.get(year) ?? 0) + 1));
+      expect([...teams.keys()].sort()).toEqual(
+        Array.from({ length: years }, (_, index) => 2031 + index),
+      );
+      expect([...teams.values()].sort()).toEqual(sizes);
+    });
+  });
+
+  it("is random", async () => {
+    await withSeries(12, 3, async (tx) => {
+      const results = new Set<string>();
+      for (let i = 0; i < 5; i++) {
+        await drawAsAdmin(tx);
+        const assignments = await decrypt(tx);
+        results.add(assignments.map((a) => `${a.profile_id}:${a.year}`).sort().join());
+        await tx.exec(`
+          delete from private.draws;
+          update public.series set status = 'preparation' where id = '${SERIES_A}';
+        `);
+      }
+      // Five identical draws out of 34,650 possible ones would not be chance.
+      expect(results.size).toBeGreaterThan(1);
+    });
+  });
+
+  it.each([
+    [8, 3],
+    [13, 3],
+    [5, 1],
+    [12, 0],
+    [0, 0],
+  ])("is refused with %i people for %i years", async (people, years) => {
+    await withSeries(people, years, async (tx) => {
+      expect(await drawAsAdmin(tx)).toEqual([{ drawn: false }]);
+      expect(await statusOf(tx)).toEqual([{ status: "preparation" }]);
+      expect((await tx.query("select 1 from private.draws")).rows).toEqual([]);
+    });
+  });
+
+  it("happens once, and closes registrations and years", async () => {
+    await withSeries(12, 3, async (tx) => {
+      await drawAsAdmin(tx);
+      const before = await decrypt(tx);
+      expect(await drawAsAdmin(tx)).toEqual([{ drawn: false }]);
+      expect(await decrypt(tx)).toEqual(before);
+
+      await signInAs(tx, BOB);
+      const { rows } = await tx.query(`select public.join_series('${TOKEN_A}') as joined`);
+      expect(rows).toEqual([{ joined: false }]);
+    });
+  });
+
+  it("is refused for an unknown series", async () => {
+    expect(await rowsAs(ADMIN, draw("00000000-0000-0000-0000-0000000000ff"))).toEqual([
+      { drawn: false },
+    ]);
+  });
+
+  it("is reserved for the admin", async () => {
+    await withSeries(12, 3, async (tx) => {
+      await tx.query(
+        `update public.series_participants set profile_id = $1 where profile_id =
+         (select profile_id from public.series_participants where series_id = $2 limit 1)`,
+        [ALICE, SERIES_A],
+      );
+      await signInAs(tx, ALICE);
+      await expect(tx.query(draw())).rejects.toThrow(/Only the admin/);
+    });
+    await expect(rowsAs(null, draw())).rejects.toThrow(DENIED);
+  });
+
+  it("fails rather than storing anything without the key", async () => {
+    await withSeries(12, 3, async (tx) => {
+      await tx.exec("delete from vault.secrets");
+      await expect(drawAsAdmin(tx)).rejects.toThrow(/null value/);
+    });
+  });
+
+  it("stores no identifier nor year in clear", async () => {
+    await withSeries(12, 3, async (tx) => {
+      await drawAsAdmin(tx);
+      const { rows } = await tx.query<{ content: string }>(
+        "select encode(assignments, 'escape') as content from private.draws",
+      );
+      expect(rows).toHaveLength(1);
+      for (const { profile_id } of await decrypt(tx)) {
+        expect(rows[0].content).not.toContain(profile_id);
+      }
+      expect(rows[0].content).not.toContain("profile_id");
+    });
+  });
+});
+
+describe("the golden rule", () => {
+  it.each([ADMIN, ALICE, null])("hides the draws and their key from %s", async (userId) => {
+    for (const sql of [
+      "select * from private.draws",
+      "select private.assignments_key()",
+      "select * from vault.secrets",
+      "select * from vault.decrypted_secrets",
+    ]) {
+      await expect(rowsAs(userId, sql)).rejects.toThrow(DENIED);
+    }
+  });
+
+  // Closed lists: before adding an entry, check that it cannot reveal a team,
+  // a year or team members to the admin or to another team.
+  it("exposes nothing but reviewed tables and views to the API", async () => {
+    const { rows } = await db.query<{ name: string }>(`
+      select distinct c.oid::regclass::text as name
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      cross join unnest(array['anon', 'authenticated']) as api_role
+      where n.nspname in ('public', 'private', 'vault')
+        and c.relkind in ('r', 'v', 'm', 'p', 'f')
+        and (has_any_column_privilege(api_role, c.oid, 'select, insert, update, references')
+          or has_table_privilege(api_role, c.oid, 'delete, truncate, trigger'))
+      order by name
+    `);
+    expect(rows.map((row) => row.name)).toEqual([
+      "profiles",
+      "series",
+      "series_invitations",
+      "series_participants",
+      "series_weekends",
+    ]);
+  });
+
+  it("exposes nothing but reviewed functions to the API", async () => {
+    const { rows } = await db.query<{ name: string }>(`
+      select distinct p.oid::regprocedure::text as name
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      cross join unnest(array['anon', 'authenticated']) as api_role
+      where n.nspname in ('public', 'private')
+        and has_function_privilege(api_role, p.oid, 'execute')
+      order by name
+    `);
+    expect(rows.map((row) => row.name)).toEqual([
+      "draw_teams(uuid)",
+      "get_invitation(text)",
+      "join_series(text)",
+      "private.is_admin()",
+      "private.is_in_preparation(uuid)",
+      "private.is_participant(uuid)",
+    ]);
+  });
 });
