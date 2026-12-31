@@ -95,12 +95,15 @@ Le backlog détaillé (user stories) se trouve dans `docs/backlog.md` ; les déc
 
 ## 8. Décision d'architecture — le secret de l'admin
 
-**Décision à figer lors du spike initial (US 3.2), avant tout code de l'Épic 3.** Deux options étudiées :
+**Décision prise le 2026-12-31 (US 3.2), immuable sauf décision explicite du développeur : contrôles d'accès en profondeur et chiffrement au repos.**
 
-- **(a) Chiffrement des affectations** avec clé inaccessible au rôle admin ;
-- **(b) Absence totale d'endpoint de lecture** + contrôles d'accès en profondeur (RLS + API routes sans lecture des affectations pour l'admin).
+- Le tirage s'exécute entièrement dans PostgreSQL et ne renvoie que des compteurs.
+- Les affectations sont chiffrées dans le schéma `private`, sans aucun droit pour les rôles de l'API. La clé est générée dans la base et conservée dans Supabase Vault, jamais dans le code ni dans Vercel.
+- La seule lecture possible renvoie la situation de la personne connectée (`auth.uid()`), sans paramètre d'utilisateur ou d'équipe.
 
-Une fois la décision prise, l'écrire ici avec sa justification, et la considérer comme immuable sauf décision explicite du développeur.
+**Justification** : les RLS seules laisseraient l'admin, propriétaire du projet Supabase, lire les équipes en clair dans le dashboard. Le chiffrement écarte l'accident et la tentation. Un contournement délibéré reste possible et cette limite est acceptée : l'empêcher exigerait un code secret par participant, trop fragile et trop coûteux pour les épics 4 à 7.
+
+Détails et règles à respecter : `docs/architecture.md`.
 
 ## 9. Choix de simplicité assumés (MVP)
 
