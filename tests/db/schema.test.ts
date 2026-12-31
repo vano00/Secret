@@ -5,7 +5,7 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // Runs the real migrations on an embedded PostgreSQL. This stub reproduces what
-// Supabase provides, including its permissive default privileges on new tables.
+// Supabase provides, including its permissive default privileges on new objects.
 const SUPABASE_STUB = `
   create role anon;
   create role authenticated;
@@ -19,6 +19,7 @@ const SUPABASE_STUB = `
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant usage on schema auth, public to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
+  alter default privileges in schema public grant execute on functions to anon, authenticated;
 
   create schema extensions;
   grant usage on schema extensions to anon, authenticated;
@@ -411,7 +412,11 @@ describe("sign-up", () => {
 describe("the draw", () => {
   type Assignment = { profile_id: string; year: number };
 
-  const draw = (seriesId = SERIES_A) => `select public.draw_teams('${seriesId}') as drawn`;
+  /** Confirms the given people and years: 12 people from 2031 to 2033 by default. */
+  const draw = (participantCount = 12, yearCount = 3, seriesId = SERIES_A) =>
+    `select public.draw_teams('${seriesId}', ${participantCount},
+      (select array_agg(2030 + n order by n) from generate_series(1, ${yearCount}) n)::integer[]
+    ) as drawn`;
 
   /** Prepares series A with fictitious people, runs `work`, then undoes everything. */
   async function withSeries(
@@ -442,9 +447,9 @@ describe("the draw", () => {
     await tx.exec("set local role authenticated");
   }
 
-  async function drawAsAdmin(tx: Transaction) {
+  async function drawAsAdmin(tx: Transaction, participantCount = 12, yearCount = 3) {
     await signInAs(tx, ADMIN);
-    const { rows } = await tx.query(draw());
+    const { rows } = await tx.query(draw(participantCount, yearCount));
     await tx.exec("reset role");
     return rows;
   }
@@ -469,7 +474,7 @@ describe("the draw", () => {
     [3, 1, [3]],
   ])("puts %i people in one team per year, for %i years", async (people, years, sizes) => {
     await withSeries(people, years, async (tx) => {
-      expect(await drawAsAdmin(tx)).toEqual([{ drawn: true }]);
+      expect(await drawAsAdmin(tx, people, years)).toEqual([{ drawn: true }]);
       expect(await statusOf(tx)).toEqual([{ status: "in_progress" }]);
 
       const assignments = await decrypt(tx);
@@ -514,9 +519,24 @@ describe("the draw", () => {
     [0, 0],
   ])("is refused with %i people for %i years", async (people, years) => {
     await withSeries(people, years, async (tx) => {
-      expect(await drawAsAdmin(tx)).toEqual([{ drawn: false }]);
+      expect(await drawAsAdmin(tx, people, years)).toEqual([{ drawn: false }]);
       expect(await statusOf(tx)).toEqual([{ status: "preparation" }]);
       expect((await tx.query("select 1 from private.draws")).rows).toEqual([]);
+    });
+  });
+
+  it("is refused when the participants or years are not the confirmed ones", async () => {
+    await withSeries(12, 3, async (tx) => {
+      // Someone joined since the page was displayed: 11 people would fit too.
+      expect(await drawAsAdmin(tx, 11, 3)).toEqual([{ drawn: false }]);
+      expect(await drawAsAdmin(tx, 12, 4)).toEqual([{ drawn: false }]);
+      // Same number of years, but not the same ones.
+      await tx.exec(`
+        update public.series_weekends set year = 2040
+        where series_id = '${SERIES_A}' and year = 2033
+      `);
+      expect(await drawAsAdmin(tx)).toEqual([{ drawn: false }]);
+      expect(await statusOf(tx)).toEqual([{ status: "preparation" }]);
     });
   });
 
@@ -534,7 +554,7 @@ describe("the draw", () => {
   });
 
   it("is refused for an unknown series", async () => {
-    expect(await rowsAs(ADMIN, draw("00000000-0000-0000-0000-0000000000ff"))).toEqual([
+    expect(await rowsAs(ADMIN, draw(12, 3, "00000000-0000-0000-0000-0000000000ff"))).toEqual([
       { drawn: false },
     ]);
   });
@@ -620,7 +640,7 @@ describe("the golden rule", () => {
       order by name
     `);
     expect(rows.map((row) => row.name)).toEqual([
-      "draw_teams(uuid)",
+      "draw_teams(uuid,integer,integer[])",
       "get_invitation(text)",
       "join_series(text)",
       "private.is_admin()",

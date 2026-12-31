@@ -165,12 +165,20 @@ describe("setFinished", () => {
 });
 
 describe("drawTeams", () => {
-  const draw = (values = {}) => drawTeams({}, form({ series_id: "id", confirmed: "on", ...values }));
+  const draw = (values = {}) => {
+    const data = form({ series_id: "id", participant_count: "7", confirmed: "on", ...values });
+    ["2027", "2028"].forEach((year) => data.append("year", year));
+    return drawTeams({}, data);
+  };
 
   it("starts the draw and answers nothing about its result", async () => {
     db.state.result = { data: true, error: null };
     expect(await draw()).toEqual({});
-    expect(db.rpc).toHaveBeenCalledWith("draw_teams", { target_series_id: "id" });
+    expect(db.rpc).toHaveBeenCalledWith("draw_teams", {
+      target_series_id: "id",
+      confirmed_participant_count: 7,
+      confirmed_years: [2027, 2028],
+    });
     expect(console.error).not.toHaveBeenCalled();
   });
 
@@ -181,7 +189,7 @@ describe("drawTeams", () => {
 
   it("explains that the series changed", async () => {
     db.state.result = { data: false, error: null };
-    expect((await draw()).message).toMatch(/plus possible/);
+    expect((await draw()).message).toMatch(/la série a changé/);
   });
 
   it("reports a failure without its details", async () => {

@@ -114,7 +114,11 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
         <>
           <h2>Tirage</h2>
           {drawable ? (
-            <DrawForm seriesId={id} participantCount={people.length} yearCount={years.length} />
+            <DrawForm
+              seriesId={id}
+              participantCount={people.length}
+              years={years.map(({ year }) => year)}
+            />
           ) : (
             <p>
               {years.length === 0

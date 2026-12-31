@@ -157,7 +157,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      draw_teams: { Args: { target_series_id: string }; Returns: boolean }
+      draw_teams: {
+        Args: {
+          confirmed_participant_count: number
+          confirmed_years: number[]
+          target_series_id: string
+        }
+        Returns: boolean
+      }
       get_invitation: {
         Args: { invitation_token: string }
         Returns: {
