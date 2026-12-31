@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { signOut } from "./auth/actions";
 import { ProfileForm } from "./profile/profile-form";
 import { StatusBadge } from "./series/status-badge";
+import { TeamReveal } from "./series/team-reveal";
 
 export default function Home() {
   return (
@@ -56,19 +57,23 @@ async function AccountStatus() {
 async function Dashboard({ userId }: { userId: string }) {
   const supabase = await createClient();
   // Row Level Security returns the user's own series, or all of them to the admin.
-  const [{ data: series, error }, { data: profile }] = await Promise.all([
+  const [{ data: series, error }, { data: profile }, participations] = await Promise.all([
     supabase.from("series").select("id, name, status").order("created_at"),
     supabase.from("profiles").select("first_name, email, is_admin").eq("id", userId).maybeSingle(),
+    // The admin can read every participation: keep only their own.
+    supabase.from("series_participants").select("series_id").eq("profile_id", userId),
   ]);
 
-  if (error) {
-    console.error("Reading the series failed:", error.code);
+  if (error || participations.error) {
+    console.error("Reading the series failed:", (error ?? participations.error)?.code);
     return (
       <p className="error" role="alert">
         Le service est momentanément indisponible. Rechargez la page dans un instant.
       </p>
     );
   }
+
+  const joined = new Set(participations.data.map(({ series_id }) => series_id));
 
   return (
     <>
@@ -83,9 +88,16 @@ async function Dashboard({ userId }: { userId: string }) {
       {series.length > 0 ? (
         <ul className="card list">
           {series.map(({ id, name, status }) => (
-            <li key={id} className="title-row">
-              {profile?.is_admin ? <Link href={`/series/${id}`}>{name}</Link> : <span>{name}</span>}
-              <StatusBadge status={status} />
+            <li key={id} className="stack">
+              <div className="title-row">
+                {profile?.is_admin ? (
+                  <Link href={`/series/${id}`}>{name}</Link>
+                ) : (
+                  <span>{name}</span>
+                )}
+                <StatusBadge status={status} />
+              </div>
+              {status !== "preparation" && joined.has(id) && <TeamReveal seriesId={id} />}
             </li>
           ))}
         </ul>

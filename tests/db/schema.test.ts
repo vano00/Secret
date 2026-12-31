@@ -680,6 +680,168 @@ describe("the draw", () => {
       await expect(rowsAs(null, summary)).rejects.toThrow(DENIED);
     });
   });
+
+  describe("reveal", () => {
+    const reveal = `select * from public.reveal_my_team('${SERIES_A}')`;
+
+    async function revealTo(tx: Transaction, userId: string) {
+      await signInAs(tx, userId);
+      const { rows } = await tx.query<{ year: number; teammates: string[] }>(reveal);
+      await tx.exec("reset role");
+      return rows;
+    }
+
+    const isRevealed = async (tx: Transaction, seriesId = SERIES_A) =>
+      (
+        await tx.query<{ revealed: boolean }>(
+          "select revealed from private.draws where series_id = $1",
+          [seriesId],
+        )
+      ).rows[0].revealed;
+
+    /** Replaces the draw with known teams, for people named after their email. */
+    const storeTeams = (tx: Transaction, teams: Record<number, string[]>) =>
+      tx.query(
+        `update private.draws set assignments = extensions.pgp_sym_encrypt((
+           select jsonb_agg(jsonb_build_object('profile_id', p.id, 'year', t.year::integer))::text
+           from jsonb_each($1::jsonb) as t (year, people)
+           cross join jsonb_array_elements_text(t.people) as person
+           join public.profiles p on p.email = person || '@example.com'
+         ), private.assignments_key())
+         where series_id = $2`,
+        [teams, SERIES_A],
+      );
+
+    const idOf = async (tx: Transaction, name: string) =>
+      (
+        await tx.query<{ id: string }>("select id from public.profiles where email = $1", [
+          `${name}@example.com`,
+        ])
+      ).rows[0].id;
+
+    it.each([
+      [12, 3],
+      [10, 3],
+      [4, 3],
+    ])("gives each of %i people their own team only, for %i years", async (people, years) => {
+      await withSeries(people, years, async (tx) => {
+        await drawAsAdmin(tx, people, years);
+        const assignments = await decrypt(tx);
+        const { rows: profiles } = await tx.query<{ id: string; email: string }>(
+          "select id, email from public.profiles",
+        );
+        const emails = new Map(profiles.map(({ id, email }) => [id, email]));
+        for (const { profile_id, year } of assignments) {
+          const teammates = assignments
+            .filter((other) => other.year === year && other.profile_id !== profile_id)
+            .map((other) => emails.get(other.profile_id));
+          const rows = await revealTo(tx, profile_id);
+          // Strict equality on purpose: nothing else may be returned.
+          expect(rows.map((row) => ({ ...row, teammates: [...row.teammates].sort() }))).toStrictEqual(
+            [{ year, teammates: teammates.sort() }],
+          );
+        }
+      });
+    });
+
+    it("names teammates by first name, or by email without one", async () => {
+      await withSeries(4, 2, async (tx) => {
+        await drawAsAdmin(tx, 4, 2);
+        await storeTeams(tx, { 2031: ["person1", "person2", "person3"], 2032: ["person4"] });
+        await tx.exec(
+          "update public.profiles set first_name = 'Bob' where email = 'person2@example.com'",
+        );
+        expect(await revealTo(tx, await idOf(tx, "person1"))).toEqual([
+          { year: 2031, teammates: ["Bob", "person3@example.com"] },
+        ]);
+        expect(await revealTo(tx, await idOf(tx, "person4"))).toEqual([
+          { year: 2032, teammates: [] },
+        ]);
+      });
+    });
+
+    it("gives the admin their own team when they take part", async () => {
+      await withSeries(4, 2, async (tx) => {
+        await tx.query(
+          "update public.series_participants set profile_id = $1 where profile_id = $2",
+          [ADMIN, await idOf(tx, "person1")],
+        );
+        await drawAsAdmin(tx, 4, 2);
+        await storeTeams(tx, { 2031: ["admin", "person2"], 2032: ["person3", "person4"] });
+        expect(await revealTo(tx, ADMIN)).toEqual([
+          { year: 2031, teammates: ["person2@example.com"] },
+        ]);
+      });
+    });
+
+    it("gives nothing to the admin nor to participants of another series", async () => {
+      await withSeries(12, 3, async (tx) => {
+        await drawAsAdmin(tx);
+        // Even someone the draw mentions, if they are not in the series.
+        const [first, ...others] = await decrypt(tx);
+        await tx.query(
+          `update private.draws
+           set assignments = extensions.pgp_sym_encrypt($1, private.assignments_key())`,
+          [JSON.stringify([...others, { ...first, profile_id: BOB }])],
+        );
+        for (const userId of [ADMIN, ALICE, BOB]) {
+          expect(await revealTo(tx, userId)).toEqual([]);
+        }
+        // In the series, but without a team.
+        expect(await revealTo(tx, first.profile_id)).toEqual([]);
+        expect(await isRevealed(tx)).toBe(false);
+      });
+    });
+
+    it("gives nothing before the draw, nor to signed-out visitors", async () => {
+      expect(await rowsAs(ALICE, reveal)).toEqual([]);
+      await expect(rowsAs(null, reveal)).rejects.toThrow(DENIED);
+    });
+
+    it("marks the draw as revealed the first time, for its series only", async () => {
+      await withSeries(12, 3, async (tx) => {
+        await drawAsAdmin(tx);
+        await tx.query(
+          "insert into private.draws (series_id, assignments) select $1, assignments from private.draws",
+          [SERIES_B],
+        );
+        expect(await isRevealed(tx)).toBe(false);
+        const [{ profile_id }] = await decrypt(tx);
+        const team = await revealTo(tx, profile_id);
+        expect(await isRevealed(tx)).toBe(true);
+        expect(await isRevealed(tx, SERIES_B)).toBe(false);
+        // The team can be seen again.
+        expect(await revealTo(tx, profile_id)).toEqual(team);
+        expect(await isRevealed(tx)).toBe(true);
+      });
+    });
+
+    it.each([
+      ["with unreadable content", "leaked-content"],
+      ["with an invalid entry", '[{"profile_id": "leaked-content", "year": 2031}]'],
+      ["without the key", null],
+    ])("fails %s, without quoting anything", async (_label, content) => {
+      await withSeries(12, 3, async (tx) => {
+        await drawAsAdmin(tx);
+        const [{ profile_id }] = await decrypt(tx);
+        if (content === null) {
+          await tx.exec("delete from vault.secrets");
+        } else {
+          await tx.query(
+            `update private.draws
+             set assignments = extensions.pgp_sym_encrypt($1, private.assignments_key())`,
+            [content],
+          );
+        }
+        await tx.exec("savepoint before_reveal");
+        const error = await revealTo(tx, profile_id).catch((reason) => reason);
+        expect(error.message).toBe("The draw cannot be read");
+        expect(`${error.detail} ${error.where}`).not.toContain("leaked-content");
+        await tx.exec("rollback to savepoint before_reveal");
+        expect(await isRevealed(tx)).toBe(false);
+      });
+    });
+  });
 });
 
 describe("the golden rule", () => {
@@ -735,6 +897,7 @@ describe("the golden rule", () => {
       "private.is_admin()",
       "private.is_in_preparation(uuid)",
       "private.is_participant(uuid)",
+      "reveal_my_team(uuid)",
     ]);
   });
 });

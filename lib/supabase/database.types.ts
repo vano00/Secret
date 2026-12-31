@@ -181,6 +181,13 @@ export type Database = {
         }[]
       }
       join_series: { Args: { invitation_token: string }; Returns: boolean }
+      reveal_my_team: {
+        Args: { target_series_id: string }
+        Returns: {
+          teammates: string[]
+          year: number
+        }[]
+      }
     }
     Enums: {
       series_status: "preparation" | "in_progress" | "finished"
