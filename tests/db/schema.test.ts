@@ -744,7 +744,7 @@ describe("the draw", () => {
       });
     });
 
-    it("names teammates by first name, or by email without one", async () => {
+    it("names teammates by first name and email, or by email alone", async () => {
       await withSeries(4, 2, async (tx) => {
         await drawAsAdmin(tx, 4, 2);
         await storeTeams(tx, { 2031: ["person1", "person2", "person3"], 2032: ["person4"] });
@@ -752,7 +752,7 @@ describe("the draw", () => {
           "update public.profiles set first_name = 'Bob' where email = 'person2@example.com'",
         );
         expect(await revealTo(tx, await idOf(tx, "person1"))).toEqual([
-          { year: 2031, teammates: ["Bob", "person3@example.com"] },
+          { year: 2031, teammates: ["Bob (person2@example.com)", "person3@example.com"] },
         ]);
         expect(await revealTo(tx, await idOf(tx, "person4"))).toEqual([
           { year: 2032, teammates: [] },
