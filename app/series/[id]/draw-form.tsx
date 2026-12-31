@@ -18,14 +18,24 @@ export function DrawForm({ seriesId, participantCount, years }: Props) {
         <input key={year} type="hidden" name="year" value={year} />
       ))}
       <p>
-        Les {participantCount} participants seront répartis en équipes de 3 ou 4, une par année.
-        Personne ne verra le résultat complet, pas même vous.
+        {participantCount > 1
+          ? `Les ${participantCount} participants seront répartis en équipes équilibrées, une par année.`
+          : "Le seul participant organisera l'unique année."}{" "}
+        L&apos;application ne montrera le résultat complet à personne, pas même à vous.
       </p>
+      {years.length <= 2 && (
+        <p>
+          <strong>Attention :</strong>{" "}
+          {years.length === 1
+            ? "avec une seule année, tout le monde est dans la même équipe. Il n'y a donc pas de secret."
+            : "avec deux années seulement, chaque participant peut déduire l'autre équipe et son année à partir de la sienne."}
+        </p>
+      )}
       <p>Le tirage est définitif : il ferme les inscriptions et fige les années.</p>
       <label className="checkbox">
         <input type="checkbox" name="confirmed" required />
         <span>
-          Les {participantCount} participants et {years.length > 1 ? `les ${years.length} années` : "l'année"}{" "}
+          {participantCount > 1 ? `Les ${participantCount} participants` : "Le participant"} et {years.length > 1 ? `les ${years.length} années` : "l'année"}{" "}
           sont corrects.
         </span>
       </label>

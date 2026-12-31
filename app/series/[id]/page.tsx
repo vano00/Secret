@@ -68,9 +68,8 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
   const people = participants.data ?? [];
   const years = weekends.data ?? [];
   const inPreparation = series.data.status === "preparation";
-  // Same rule as in draw_teams: one team of 3 or 4 per year.
-  const drawable =
-    years.length > 0 && people.length >= 3 * years.length && people.length <= 4 * years.length;
+  // Same rule as in draw_teams: at least one participant per year.
+  const drawable = years.length > 0 && people.length >= years.length;
   const nextYear = (years.at(-1)?.year ?? new Date().getFullYear()) + 1;
 
   return (
@@ -124,7 +123,7 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
             <p>
               {years.length === 0
                 ? "Ajoutez d'abord les années de la série."
-                : `Il faut une équipe de 3 ou 4 par année, donc de ${3 * years.length} à ${4 * years.length} participants pour ${years.length} ${years.length > 1 ? "années" : "année"}. Vous en avez ${people.length} : ajustez les années ou les inscriptions.`}
+                : `Il faut au moins un participant par année : ${people.length} pour ${years.length} actuellement. Ajustez les années ou les inscriptions.`}
             </p>
           )}
         </>

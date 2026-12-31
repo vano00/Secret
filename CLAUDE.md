@@ -22,11 +22,11 @@ Le dépôt GitHub (`vano00/Secret`) est **public**. Tout ce qui est commité est
 
 ## 1. Le produit en une phrase
 
-Application web pour organiser des week-ends surprises entre 12 amis : chaque année, une équipe de 3-4 organisateurs (tirée au sort, inconnue des autres) prépare un week-end que les participants découvrent au fur et à mesure. L'admin lance le tirage mais ne doit pas connaître le résultat.
+Application web pour organiser des week-ends surprises entre 12 amis : chaque année, une équipe d'organisateurs (tirée au sort, inconnue des autres) prépare un week-end que les participants découvrent au fur et à mesure. L'admin lance le tirage mais ne doit pas connaître le résultat.
 
 ## 2. Règles métier fondamentales
 
-- **Tirage** : lancé par l'admin ; répartit les participants en équipes de 3-4 et assigne chaque équipe à une année. Aucun humain ne voit la table complète des affectations.
+- **Tirage** : lancé par l'admin ; répartit les participants en équipes équilibrées (une personne d'écart au plus) et assigne chaque équipe à une année. Possible dès qu'il y a au moins un participant par année, sans maximum. Aucun humain ne voit la table complète des affectations.
 - **Révélation** : chaque participant découvre immédiatement après le tirage uniquement sa propre équipe, ses co-équipiers et son année d'organisation. Il ne voit jamais les autres équipes ni leur année.
 - **Séries multiples** : plusieurs séries (éditions) peuvent coexister en parallèle ; toutes les données sont cloisonnées par série.
 - **Comptes** : inscription par lien d'invitation ; profil minimal (prénom, email). Pas de collecte d'allergies ni de contraintes.

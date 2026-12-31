@@ -16,7 +16,7 @@
 
 ## Épic 3 — Tirage à l'aveugle (MVP) ⚠️ cœur du concept
 
-- **US 3.1** : En tant qu'administrateur, je veux lancer le tirage qui répartit les participants en équipes de 3-4 et les assigne aux années, afin de mettre en place le mécanisme du jeu.
+- **US 3.1** : En tant qu'administrateur, je veux lancer le tirage qui répartit les participants en équipes équilibrées (une personne d'écart au plus) et les assigne aux années, dès qu'il y a au moins un participant par année, afin de mettre en place le mécanisme du jeu.
 - **US 3.2** : En tant que système, je veux ne jamais afficher au créateur la correspondance équipe ↔ année ↔ membres, afin de préserver le secret. *(Spike d'architecture requis avant implémentation — voir CLAUDE.md section 8.)*
 - **US 3.3** : En tant qu'administrateur, je veux voir uniquement un compteur ("12/12 participants assignés, 3 équipes formées") afin de vérifier que le tirage est complet sans rien connaître.
 - **US 3.4** : En tant qu'administrateur, je veux pouvoir relancer le tirage tant qu'aucune révélation n'a eu lieu, afin de corriger une erreur.
