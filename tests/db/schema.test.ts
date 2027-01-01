@@ -841,6 +841,87 @@ describe("the draw", () => {
         expect(await isRevealed(tx)).toBe(false);
       });
     });
+
+    describe("keeps the other teams secret", () => {
+      const TEAMS = {
+        2031: ["person1", "person2"],
+        2032: ["person3", "person4"],
+        2033: ["person5", "person6"],
+      };
+      // The same people and years, but nobody keeps their year nor their teammate.
+      const OTHER_TEAMS = {
+        2031: ["person3", "person5"],
+        2032: ["person1", "person6"],
+        2033: ["person2", "person4"],
+      };
+
+      /** Everything a user can read through the API, apart from reveal_my_team. */
+      async function readAll(tx: Transaction, userId: string) {
+        const { rows: tables } = await tx.query<{ name: string }>(`
+          select c.oid::regclass::text as name
+          from pg_class c
+          where c.relnamespace = 'public'::regnamespace
+            and has_any_column_privilege('authenticated', c.oid, 'select')
+          order by name
+        `);
+        const result: Record<string, unknown> = {};
+        await signInAs(tx, userId);
+        for (const source of [
+          ...tables.map(({ name }) => name),
+          `public.get_draw_summary('${SERIES_A}')`,
+          `public.get_invitation('${TOKEN_A}')`,
+        ]) {
+          await tx.exec("savepoint before_read");
+          try {
+            result[source] = (await tx.query(`select * from ${source}`)).rows;
+          } catch (error) {
+            result[source] = (error as Error).message;
+            await tx.exec("rollback to savepoint before_read");
+          }
+        }
+        await tx.exec("reset role");
+        return result;
+      }
+
+      it.each(["person1", "admin", "bob"])(
+        "shows %s the same data whatever the teams are",
+        async (name) => {
+          await withSeries(6, 3, async (tx) => {
+            await drawAsAdmin(tx, 6, 3);
+            const userId = await idOf(tx, name);
+
+            await storeTeams(tx, TEAMS);
+            const before = await readAll(tx, userId);
+            await storeTeams(tx, OTHER_TEAMS);
+            expect(await readAll(tx, userId)).toStrictEqual(before);
+
+            // Nor does it tell that someone has discovered their team.
+            expect(await revealTo(tx, await idOf(tx, "person2"))).toHaveLength(1);
+            expect(await isRevealed(tx)).toBe(true);
+            expect(await readAll(tx, userId)).toStrictEqual(before);
+          });
+        },
+      );
+
+      it("shows participants nobody but themselves, even after the reveal", async () => {
+        await withSeries(6, 3, async (tx) => {
+          await drawAsAdmin(tx, 6, 3);
+          await storeTeams(tx, TEAMS);
+          const userId = await idOf(tx, "person1");
+          expect(await revealTo(tx, userId)).toEqual([
+            { year: 2031, teammates: ["person2@example.com"] },
+          ]);
+
+          const visible = await readAll(tx, userId);
+          expect(visible.profiles).toEqual([expect.objectContaining({ id: userId })]);
+          expect(visible.series_participants).toEqual([
+            expect.objectContaining({ profile_id: userId }),
+          ]);
+          expect(visible[`public.get_draw_summary('${SERIES_A}')`]).toMatch(/Only the admin/);
+          expect(JSON.stringify(visible)).not.toMatch(/person[2-6]@/);
+        });
+      });
+    });
   });
 });
 
@@ -879,9 +960,44 @@ describe("the golden rule", () => {
     ]);
   });
 
+  it("lets the API read nothing but reviewed columns", async () => {
+    const { rows } = await db.query<{ name: string }>(`
+      select distinct c.oid::regclass::text || '.' || a.attname as name
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+      cross join unnest(array['anon', 'authenticated']) as api_role
+      where n.nspname in ('public', 'private', 'vault')
+        and c.relkind in ('r', 'v', 'm', 'p', 'f')
+        and has_column_privilege(api_role, c.oid, a.attnum, 'select')
+      order by name
+    `);
+    expect(rows.map((row) => row.name)).toEqual([
+      "profiles.created_at",
+      "profiles.email",
+      "profiles.first_name",
+      "profiles.id",
+      "profiles.is_admin",
+      "series.created_at",
+      "series.id",
+      "series.name",
+      "series.status",
+      "series_invitations.created_at",
+      "series_invitations.series_id",
+      "series_invitations.token",
+      "series_participants.joined_at",
+      "series_participants.profile_id",
+      "series_participants.series_id",
+      "series_weekends.ends_on",
+      "series_weekends.series_id",
+      "series_weekends.starts_on",
+      "series_weekends.year",
+    ]);
+  });
+
   it("exposes nothing but reviewed functions to the API", async () => {
     const { rows } = await db.query<{ name: string }>(`
-      select distinct p.oid::regprocedure::text as name
+      select distinct p.oid::regprocedure::text || ' -> ' || pg_get_function_result(p.oid) as name
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
       cross join unnest(array['anon', 'authenticated']) as api_role
@@ -890,14 +1006,14 @@ describe("the golden rule", () => {
       order by name
     `);
     expect(rows.map((row) => row.name)).toEqual([
-      "draw_teams(uuid,integer,integer[])",
-      "get_draw_summary(uuid)",
-      "get_invitation(text)",
-      "join_series(text)",
-      "private.is_admin()",
-      "private.is_in_preparation(uuid)",
-      "private.is_participant(uuid)",
-      "reveal_my_team(uuid)",
+      "draw_teams(uuid,integer,integer[]) -> boolean",
+      "get_draw_summary(uuid) -> TABLE(assigned_count integer, participant_count integer, team_count integer)",
+      "get_invitation(text) -> TABLE(series_name text, already_joined boolean)",
+      "join_series(text) -> boolean",
+      "private.is_admin() -> boolean",
+      "private.is_in_preparation(uuid) -> boolean",
+      "private.is_participant(uuid) -> boolean",
+      "reveal_my_team(uuid) -> TABLE(year integer, teammates text[])",
     ]);
   });
 });
