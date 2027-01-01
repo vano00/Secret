@@ -37,11 +37,11 @@ vi.mock("next/navigation", () => ({
 const PEOPLE = ["Alice", "Bob", "Carol", "David", "Emma", "Farid"];
 
 /** What Row Level Security returns for a series that has been drawn. */
-function given({ isAdmin = false, people = PEOPLE }) {
+function given({ isAdmin = false, people = PEOPLE, status = "in_progress" }) {
   db.session = { claims: { sub: "me" } };
   db.results = {
     profiles: { is_admin: isAdmin },
-    series: { name: "Les Alpes", status: "in_progress" },
+    series: { name: "Les Alpes", status },
     series_weekends: [2031, 2032, 2033].map((year) => ({ year, starts_on: null, ends_on: null })),
     series_invitations: null,
     series_participants: people.map((name) => ({
@@ -92,5 +92,16 @@ describe("the series page", () => {
     expect(html).not.toContain("Découvrir mon équipe");
     // Closed list: reveal_my_team must never be called from an admin page.
     expect(db.rpc.mock.calls).toEqual([["get_draw_summary", { target_series_id: "series-1" }]]);
+  });
+
+  it.each([
+    ["preparation", false],
+    ["in_progress", true],
+    ["finished", false],
+  ])("with the status %s, offers to cancel the draw: %s", async (status, offered) => {
+    given({ isAdmin: true, status });
+    const { html, errors } = await render();
+    expect(errors).toEqual([]);
+    expect(html.includes("Annuler le tirage")).toBe(offered);
   });
 });

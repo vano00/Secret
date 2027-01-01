@@ -1,5 +1,6 @@
+import { revalidatePath } from "next/cache";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { drawTeams } from "@/app/series/[id]/draw-actions";
+import { cancelDraw, drawTeams } from "@/app/series/[id]/draw-actions";
 import { setFinished } from "@/app/series/[id]/status-actions";
 import { addYear, removeYear, saveDates } from "@/app/series/[id]/weekend-actions";
 import { createSeries } from "@/app/series/new/actions";
@@ -197,5 +198,33 @@ describe("drawTeams", () => {
     db.state.result = { data: null, error };
     expect(await draw()).toEqual({ message: expect.stringMatching(/Réessayez/) });
     expect(vi.mocked(console.error).mock.calls).toEqual([["The draw failed:", "23502"]]);
+  });
+});
+
+describe("cancelDraw", () => {
+  const cancel = (confirmed = "on") => cancelDraw({}, form({ series_id: "id", confirmed }));
+
+  it("cancels the draw of that series", async () => {
+    db.state.result = { data: true, error: null };
+    expect(await cancel()).toEqual({});
+    expect(db.rpc.mock.calls).toEqual([["cancel_draw", { target_series_id: "id" }]]);
+    expect(revalidatePath).toHaveBeenCalledWith("/series/id");
+  });
+
+  it("requires a confirmation", async () => {
+    expect((await cancel("")).message).toMatch(/Cochez/);
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
+
+  it("explains a refusal", async () => {
+    db.state.result = { data: false, error: null };
+    expect((await cancel()).message).toMatch(/n'a pas été annulé/);
+  });
+
+  it("reports a failure without its details", async () => {
+    const error = { code: "42501", message: "secret", details: "secret", hint: "secret" };
+    db.state.result = { data: null, error };
+    expect(await cancel()).toEqual({ message: expect.stringMatching(/Réessayez/) });
+    expect(vi.mocked(console.error).mock.calls).toEqual([["Cancelling the draw failed:", "42501"]]);
   });
 });

@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { AddYearForm } from "./add-year-form";
 import { StatusBadge } from "../status-badge";
+import { CancelDrawForm } from "./cancel-draw-form";
 import { DrawForm } from "./draw-form";
 import { DrawSummary } from "./draw-summary";
 import { InvitationCard } from "./invitation-card";
@@ -131,6 +132,7 @@ async function SeriesAdmin({ params }: Pick<PageProps<"/series/[id]">, "params">
         <>
           <h2>Tirage</h2>
           <DrawSummary seriesId={id} yearCount={years.length} />
+          {series.data.status === "in_progress" && <CancelDrawForm seriesId={id} />}
           <h2>Statut</h2>
           <StatusForm seriesId={id} finished={series.data.status === "finished"} />
         </>

@@ -923,6 +923,105 @@ describe("the draw", () => {
       });
     });
   });
+
+  describe("cancellation", () => {
+    const cancel = `select public.cancel_draw('${SERIES_A}') as cancelled`;
+
+    async function cancelAs(tx: Transaction, userId: string) {
+      await signInAs(tx, userId);
+      const { rows } = await tx.query(cancel);
+      await tx.exec("reset role");
+      return rows;
+    }
+
+    const storedDraws = async (tx: Transaction) =>
+      (await tx.query("select * from private.draws order by series_id")).rows;
+
+    it("lets the admin correct the series, then draw again", async () => {
+      await withSeries(5, 2, async (tx) => {
+        await drawAsAdmin(tx, 5, 2);
+        await tx.query(
+          "insert into private.draws (series_id, assignments) select $1, assignments from private.draws",
+          [SERIES_B],
+        );
+        // Strict equality on purpose: the answer tells nothing about the teams.
+        expect(await cancelAs(tx, ADMIN)).toStrictEqual([{ cancelled: true }]);
+        expect(await statusOf(tx)).toEqual([{ status: "preparation" }]);
+        // The draw of the other series is untouched.
+        expect(await storedDraws(tx)).toEqual([expect.objectContaining({ series_id: SERIES_B })]);
+
+        // Registrations and years are open again.
+        await signInAs(tx, BOB);
+        const { rows } = await tx.query(`select public.join_series('${TOKEN_A}') as joined`);
+        expect(rows).toEqual([{ joined: true }]);
+        await signInAs(tx, ADMIN);
+        await tx.exec(`
+          delete from public.series_weekends where series_id = '${SERIES_A}' and year = 2032;
+          insert into public.series_weekends (series_id, year)
+            values ('${SERIES_A}', 2032), ('${SERIES_A}', 2033);
+        `);
+        await tx.exec("reset role");
+
+        expect(await drawAsAdmin(tx, 6, 3)).toEqual([{ drawn: true }]);
+        const assignments = await decrypt(tx);
+        expect(assignments).toHaveLength(6);
+        expect(assignments.map((a) => a.profile_id)).toContain(BOB);
+        expect(new Set(assignments.map((a) => a.year))).toEqual(new Set([2031, 2032, 2033]));
+      });
+    });
+
+    it("is refused once anyone has discovered their team, even the admin", async () => {
+      await withSeries(4, 2, async (tx) => {
+        await tx.query(
+          `update public.series_participants set profile_id = $1 where profile_id =
+           (select profile_id from public.series_participants where series_id = $2 limit 1)`,
+          [ADMIN, SERIES_A],
+        );
+        await drawAsAdmin(tx, 4, 2);
+        await signInAs(tx, ADMIN);
+        const reveal = `select * from public.reveal_my_team('${SERIES_A}')`;
+        expect((await tx.query(reveal)).rows).toHaveLength(1);
+        await tx.exec("reset role");
+
+        const before = await storedDraws(tx);
+        expect(await cancelAs(tx, ADMIN)).toStrictEqual([{ cancelled: false }]);
+        expect(await storedDraws(tx)).toEqual(before);
+        expect(await statusOf(tx)).toEqual([{ status: "in_progress" }]);
+      });
+    });
+
+    it("is refused for a finished series", async () => {
+      await withSeries(4, 2, async (tx) => {
+        await drawAsAdmin(tx, 4, 2);
+        await tx.query("update public.series set status = 'finished' where id = $1", [SERIES_A]);
+        const before = await storedDraws(tx);
+        expect(await cancelAs(tx, ADMIN)).toEqual([{ cancelled: false }]);
+        expect(await storedDraws(tx)).toEqual(before);
+        expect(await statusOf(tx)).toEqual([{ status: "finished" }]);
+      });
+    });
+
+    it.each(["preparation", "in_progress"])("is refused without a draw, in %s", async (status) => {
+      await withSeries(4, 2, async (tx) => {
+        await tx.query("update public.series set status = $1 where id = $2", [status, SERIES_A]);
+        expect(await cancelAs(tx, ADMIN)).toEqual([{ cancelled: false }]);
+        expect(await statusOf(tx)).toEqual([{ status }]);
+      });
+    });
+
+    it("is reserved for the admin", async () => {
+      await withSeries(4, 2, async (tx) => {
+        await drawAsAdmin(tx, 4, 2);
+        const [{ profile_id }] = await decrypt(tx);
+        const before = await storedDraws(tx);
+        await tx.exec("savepoint before_cancel");
+        await expect(cancelAs(tx, profile_id)).rejects.toThrow(/Only the admin/);
+        await tx.exec("rollback to savepoint before_cancel");
+        expect(await storedDraws(tx)).toEqual(before);
+      });
+      await expect(rowsAs(null, cancel)).rejects.toThrow(DENIED);
+    });
+  });
 });
 
 describe("the golden rule", () => {
@@ -1006,6 +1105,7 @@ describe("the golden rule", () => {
       order by name
     `);
     expect(rows.map((row) => row.name)).toEqual([
+      "cancel_draw(uuid) -> boolean",
       "draw_teams(uuid,integer,integer[]) -> boolean",
       "get_draw_summary(uuid) -> TABLE(assigned_count integer, participant_count integer, team_count integer)",
       "get_invitation(text) -> TABLE(series_name text, already_joined boolean)",

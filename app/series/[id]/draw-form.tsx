@@ -27,7 +27,10 @@ export function DrawForm({ seriesId, participantCount, years }: Props) {
           l&apos;autre équipe et son année à partir de la sienne.
         </p>
       )}
-      <p>Le tirage est définitif : il ferme les inscriptions et fige les années.</p>
+      <p>
+        Le tirage ferme les inscriptions et fige les années. Vous pourrez l&apos;annuler tant que
+        personne n&apos;a découvert son équipe.
+      </p>
       <label className="checkbox">
         <input type="checkbox" name="confirmed" required />
         <span>

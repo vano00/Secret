@@ -17,6 +17,7 @@ L'administrateur de l'application gère aussi Supabase, Vercel et le dépôt. Le
 - **Clé** : générée dans la base et conservée dans Vault. Jamais affichée, commitée, ni copiée dans Vercel. Chaque projet Supabase a la sienne.
 - **Lecture** : uniquement la situation de la personne connectée, déduite de `auth.uid()`. Aucune fonction de lecture n'accepte un identifiant d'utilisateur ou d'équipe. L'admin qui participe voit sa propre équipe, comme les autres.
 - **Découverte** : `reveal_my_team` renvoie à la personne connectée son année et ses co-équipiers. La base retient seulement qu'une découverte a eu lieu dans la série (`private.draws.revealed`, pour l'US 3.4), sans dire par qui ni quand.
+- **Annulation** : `cancel_draw` supprime le tirage et ramène la série en préparation, tant que personne n'a découvert son équipe (US 3.4). Elle ne déchiffre rien et n'indique pas le motif d'un refus. L'écran propose toujours l'annulation d'une série en cours : la masquer après une découverte apprendrait à l'admin quand elle a eu lieu.
 - **Erreurs** : les messages ne contiennent jamais de donnée d'affectation.
 - **Épics suivants** : une donnée liée à une équipe (auteur d'un message, dépense, étape) peut trahir sa composition. Chaque US concernée doit la protéger au même niveau.
 

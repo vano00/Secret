@@ -157,6 +157,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      cancel_draw: {
+        Args: { target_series_id: string }
+        Returns: boolean
+      }
       draw_teams: {
         Args: {
           confirmed_participant_count: number
