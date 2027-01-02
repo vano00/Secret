@@ -184,6 +184,16 @@ export type Database = {
           series_name: string
         }[]
       }
+      get_team_messages: {
+        Args: { target_series_id: string }
+        Returns: {
+          author: string
+          body: string
+          id: string
+          is_mine: boolean
+          sent_at: string
+        }[]
+      }
       join_series: { Args: { invitation_token: string }; Returns: boolean }
       reveal_my_team: {
         Args: { target_series_id: string }
@@ -191,6 +201,10 @@ export type Database = {
           teammates: string[]
           year: number
         }[]
+      }
+      send_team_message: {
+        Args: { body: string; target_series_id: string }
+        Returns: boolean
       }
     }
     Enums: {

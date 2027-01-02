@@ -174,7 +174,8 @@ p {
   gap: 1rem;
 }
 
-.field input {
+.field input,
+.field textarea {
   width: 100%;
   min-width: 0;
   padding: 0.75rem;
@@ -184,6 +185,30 @@ p {
   color: inherit;
   /* At least 16px, or iOS zooms in on focus. */
   font: inherit;
+}
+
+.field textarea {
+  resize: vertical;
+}
+
+.message {
+  padding: 0.75rem 1rem;
+  background: var(--color-surface);
+  border-left: 4px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.message-mine {
+  border-left-color: var(--color-primary);
+}
+
+.message-header {
+  font-size: 0.875rem;
+}
+
+.message-body {
+  white-space: pre-wrap;
 }
 
 .checkbox {

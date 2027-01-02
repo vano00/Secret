@@ -57,7 +57,9 @@ describe("TeamReveal", () => {
   };
 
   it("shows a button only at first", () => {
-    expect(render({}).text).toBe("Découvrir mon équipe");
+    const { html, text } = render({});
+    expect(text).toBe("Découvrir mon équipe");
+    expect(html).not.toContain("/salon");
   });
 
   it.each([
@@ -66,7 +68,10 @@ describe("TeamReveal", () => {
     [["Alice"], "Vous organisez le week-end 2028 avec Alice."],
     [[], "Vous organisez le week-end 2028, sans co-équipier."],
   ])("describes a team with %j", (teammates, text) => {
-    expect(render({ team: { year: 2028, teammates } }).text).toBe(text);
+    const { html, text: rendered } = render({ team: { year: 2028, teammates } });
+    expect(rendered).toBe(`${text}Ouvrir le salon`);
+    // The address tells nothing about the team.
+    expect(html).toContain('href="/series/series-1/salon"');
   });
 
   it("keeps the button after a failure", () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { revealMyTeam, type RevealState } from "./reveal-actions";
 
@@ -25,6 +26,11 @@ export function TeamReveal({ seriesId }: { seriesId: string }) {
             ", sans co-équipier."
           )}
         </p>
+      )}
+      {team && (
+        <Link className="button button-secondary" href={`/series/${seriesId}/salon`}>
+          Ouvrir le salon
+        </Link>
       )}
       {message && (
         <p className="error" role="alert">

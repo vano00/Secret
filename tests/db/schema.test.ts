@@ -1022,12 +1022,231 @@ describe("the draw", () => {
       await expect(rowsAs(null, cancel)).rejects.toThrow(DENIED);
     });
   });
+
+  describe("team chat", () => {
+    type Message = { id: string; sent_at: Date; author: string; is_mine: boolean; body: string };
+
+    const TEAMS = { 2031: ["person1", "person2"], 2032: ["person3", "admin"] };
+
+    /** Series A with known teams, the admin being in one of them, and "person4" in none. */
+    async function withTeams(work: (tx: Transaction) => Promise<void>) {
+      await withSeries(4, 2, async (tx) => {
+        await drawAsAdmin(tx, 4, 2);
+        await tx.query("insert into public.series_participants values ($1, $2)", [SERIES_A, ADMIN]);
+        await tx.query(
+          `update private.draws set assignments = extensions.pgp_sym_encrypt((
+             select jsonb_agg(jsonb_build_object('profile_id', p.id, 'year', t.year::integer))::text
+             from jsonb_each($1::jsonb) as t (year, people)
+             cross join jsonb_array_elements_text(t.people) as person
+             join public.profiles p on p.email = person || '@example.com'
+           ), private.assignments_key())
+           where series_id = $2`,
+          [TEAMS, SERIES_A],
+        );
+        await work(tx);
+      });
+    }
+
+    /** Runs a query as someone; a failure is undone, then thrown. */
+    async function queryAs<T>(tx: Transaction, name: string, sql: string, values: unknown[]) {
+      const { rows: users } = await tx.query<{ id: string }>(
+        "select id from public.profiles where email = $1",
+        [`${name}@example.com`],
+      );
+      await tx.exec("savepoint before_query");
+      await signInAs(tx, users[0].id);
+      try {
+        const { rows } = await tx.query<T>(sql, values);
+        await tx.exec("reset role");
+        return rows;
+      } catch (error) {
+        await tx.exec("rollback to savepoint before_query");
+        throw error;
+      }
+    }
+
+    const send = async (tx: Transaction, name: string, body: string | null, seriesId = SERIES_A) =>
+      (
+        await queryAs<{ sent: boolean }>(
+          tx,
+          name,
+          "select public.send_team_message($1, $2) as sent",
+          [seriesId, body],
+        )
+      )[0].sent;
+
+    const read = (tx: Transaction, name: string, seriesId = SERIES_A) =>
+      queryAs<Message>(tx, name, "select * from public.get_team_messages($1)", [seriesId]);
+
+    const summary = (messages: Message[]) =>
+      messages.map(({ author, is_mine, body }) => [author, is_mine, body]);
+
+    const storedMessages = async (tx: Transaction) =>
+      (await tx.query<Record<string, unknown>>("select * from private.team_messages")).rows;
+
+    const setStatus = (tx: Transaction, status: string) =>
+      tx.query("update public.series set status = $1 where id = $2", [status, SERIES_A]);
+
+    it("is shared by teammates only, oldest message first", async () => {
+      await withTeams(async (tx) => {
+        expect(await send(tx, "person1", "  First\nline \n")).toBe(true);
+        expect(await send(tx, "admin", "Other team")).toBe(true);
+        expect(await send(tx, "person2", "Second")).toBe(true);
+
+        const messages = await read(tx, "person1");
+        expect(summary(messages)).toEqual([
+          ["person1@example.com", true, "First\nline"],
+          ["person2@example.com", false, "Second"],
+        ]);
+        // Neither the year nor any identifier of a person.
+        expect(Object.keys(messages[0])).toEqual(["id", "sent_at", "author", "is_mine", "body"]);
+        expect(summary(await read(tx, "person2"))).toEqual([
+          ["person1@example.com", false, "First\nline"],
+          ["person2@example.com", true, "Second"],
+        ]);
+        // The admin takes part: their own team, like anyone else.
+        expect(summary(await read(tx, "admin"))).toEqual([["Admin", true, "Other team"]]);
+        expect(summary(await read(tx, "person3"))).toEqual([["Admin", false, "Other team"]]);
+      });
+    });
+
+    it("answers the same to anyone without a team", async () => {
+      await withTeams(async (tx) => {
+        await send(tx, "person1", "Secret");
+        const unknown = "00000000-0000-0000-0000-0000000000ff";
+        for (const [name, seriesId] of [
+          ["bob", SERIES_A],
+          ["person4", SERIES_A],
+          ["bob", SERIES_B],
+          ["admin", SERIES_B],
+          ["admin", unknown],
+        ]) {
+          await expect(read(tx, name, seriesId)).rejects.toMatchObject({
+            code: "42501",
+            message: "No team in this series",
+          });
+          await expect(send(tx, name, "Hello", seriesId)).rejects.toMatchObject({
+            code: "42501",
+            message: "No team in this series",
+          });
+        }
+        expect(await storedMessages(tx)).toHaveLength(1);
+      });
+    });
+
+    it("gives nothing to an admin who does not take part", async () => {
+      await withTeams(async (tx) => {
+        await send(tx, "person1", "Secret");
+        await tx.query(
+          "delete from public.series_participants where series_id = $1 and profile_id = $2",
+          [SERIES_A, ADMIN],
+        );
+        await expect(read(tx, "admin")).rejects.toThrow("No team in this series");
+        await expect(send(tx, "admin", "Hello")).rejects.toThrow("No team in this series");
+      });
+    });
+
+    it("requires being signed in", async () => {
+      for (const sql of [
+        `select * from public.get_team_messages('${SERIES_A}')`,
+        `select public.send_team_message('${SERIES_A}', 'Hello')`,
+      ]) {
+        await expect(rowsAs(null, sql)).rejects.toThrow(DENIED);
+      }
+    });
+
+    it("stores nothing readable but the series", async () => {
+      await withTeams(async (tx) => {
+        await send(tx, "person1", "Secret plan");
+        const [row, ...others] = await storedMessages(tx);
+        expect(others).toEqual([]);
+        // Strict list on purpose: any other column could tell teams apart.
+        expect(Object.keys(row)).toEqual(["id", "series_id", "content"]);
+        const content = Buffer.from(row.content as Uint8Array).toString("latin1");
+        expect(content).not.toMatch(/Secret|2031|year|author/);
+      });
+    });
+
+    it.each(["read", "send"])("counts as a reveal on %s: no more cancellation", async (action) => {
+      await withTeams(async (tx) => {
+        if (action === "read") await read(tx, "person1");
+        else await send(tx, "person1", "Hello");
+        const { rows } = await tx.query("select revealed from private.draws where series_id = $1", [
+          SERIES_A,
+        ]);
+        expect(rows).toEqual([{ revealed: true }]);
+        expect(
+          await queryAs(tx, "admin", "select public.cancel_draw($1) as cancelled", [SERIES_A]),
+        ).toEqual([{ cancelled: false }]);
+      });
+    });
+
+    it("does not count as a reveal for someone without a team", async () => {
+      await withTeams(async (tx) => {
+        await expect(read(tx, "person4")).rejects.toThrow("No team");
+        const { rows } = await tx.query("select revealed from private.draws where series_id = $1", [
+          SERIES_A,
+        ]);
+        expect(rows).toEqual([{ revealed: false }]);
+      });
+    });
+
+    it("is read-only once the series is finished, until it is reopened", async () => {
+      await withTeams(async (tx) => {
+        await send(tx, "person1", "Before");
+        await setStatus(tx, "finished");
+        expect(await send(tx, "person2", "Too late")).toBe(false);
+        expect(await storedMessages(tx)).toHaveLength(1);
+        expect(summary(await read(tx, "person2"))).toEqual([
+          ["person1@example.com", false, "Before"],
+        ]);
+
+        await setStatus(tx, "in_progress");
+        expect(await send(tx, "person2", "After")).toBe(true);
+        expect(await read(tx, "person2")).toHaveLength(2);
+      });
+    });
+
+    it("accepts 1 to 2000 characters", async () => {
+      await withTeams(async (tx) => {
+        for (const body of [null, "", " \n\t ", "x".repeat(2001)]) {
+          await expect(send(tx, "person1", body)).rejects.toThrow(/1 to 2000 characters/);
+        }
+        expect(await send(tx, "person1", "é".repeat(2000))).toBe(true);
+        expect(await storedMessages(tx)).toHaveLength(1);
+      });
+    });
+
+    it("fails without quoting an unreadable message", async () => {
+      await withTeams(async (tx) => {
+        await tx.query(
+          `insert into private.team_messages (series_id, content) values
+           ($1, extensions.pgp_sym_encrypt('leaked-content', private.assignments_key()))`,
+          [SERIES_A],
+        );
+        const error = await read(tx, "person1").catch((reason) => reason);
+        expect(error.message).toBe("The messages cannot be read");
+        expect(`${error.detail} ${error.where}`).not.toContain("leaked-content");
+      });
+    });
+
+    it("fails without the key, and stores nothing", async () => {
+      await withTeams(async (tx) => {
+        await tx.exec("delete from vault.secrets");
+        await expect(read(tx, "person1")).rejects.toThrow("The draw cannot be read");
+        await expect(send(tx, "person1", "Hello")).rejects.toThrow("The draw cannot be read");
+        expect(await storedMessages(tx)).toEqual([]);
+      });
+    });
+  });
 });
 
 describe("the golden rule", () => {
   it.each([ADMIN, ALICE, null])("hides the draws and their key from %s", async (userId) => {
     for (const sql of [
       "select * from private.draws",
+      "select * from private.team_messages",
+      `select private.my_team_year('${SERIES_A}')`,
       "select private.assignments_key()",
       "select * from vault.secrets",
       "select * from vault.decrypted_secrets",
@@ -1109,11 +1328,13 @@ describe("the golden rule", () => {
       "draw_teams(uuid,integer,integer[]) -> boolean",
       "get_draw_summary(uuid) -> TABLE(assigned_count integer, participant_count integer, team_count integer)",
       "get_invitation(text) -> TABLE(series_name text, already_joined boolean)",
+      "get_team_messages(uuid) -> TABLE(id uuid, sent_at timestamp with time zone, author text, is_mine boolean, body text)",
       "join_series(text) -> boolean",
       "private.is_admin() -> boolean",
       "private.is_in_preparation(uuid) -> boolean",
       "private.is_participant(uuid) -> boolean",
       "reveal_my_team(uuid) -> TABLE(year integer, teammates text[])",
+      "send_team_message(uuid,text) -> boolean",
     ]);
   });
 });
